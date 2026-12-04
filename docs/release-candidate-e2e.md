@@ -69,6 +69,24 @@ node scripts/test/release-candidate-e2e.test.mjs \
 - `NEUROCENTER_CONFIG_DIR` — единственный способ драйверу узнать конфиг кандидата; без него — явная ошибка с указателем на этот ранбук.
 - `--host-variant B` — эта машина: драйвер встраивает в build-контейнеры `NODE_OPTIONS=--dns-result-order=ipv4first` (ipv4first-Dockerfile'ы в `bridge-dist/ipv4first/` клона, overlay только `dockerfile`, context/args не меняются). Вариант `A` — хост без IPv6-first-проблемы DNS: overlay не встраивается; такой хост на этой машине не проверялся, в отчёте variant A остаётся HITL-разметкой.
 - `NEUROCENTER_TEST_EVIDENCE` — необязательный каталог evidence (по умолчанию `.run/release-candidate-e2e`, gitignored).
+  - `NEUROCENTER_E2E_HOST_WORKAROUNDS=1` — опциональный флаг хост-воркараундов. **По умолчанию (0) поведение портируемое/безопасное.**
+    Включает два фикса, которые на общем хосте деградируют поведение/безопасность, поэтому
+    вынесены за флаг и при `=1` восстанавливают ровно ту версию драйвера, что прошла GO:
+    * `D-F4-GATE` — `waitForLoad` не ждёт спад load1 (`for(;;)` до `load1 < 8`), а логирует и
+      продолжает: внешние `java`/`kesl` держат load1=13–22 (это не нагрузка e2e-стека).
+    * `S-MODEL-CAPDROP` — `cap_drop: !override []` у `model-runtime`: свежий named-volume
+      `model-weights` инициализируется не-root (uid 1000), и root без `cap_drop:[ALL]` не может
+      создать `id_ed25519` → crash-loop. **Снимает `cap_drop: [ALL]` — ослабляет безопасность**,
+      потому только под флагом.
+    На чистом/выделенном хосте флаг НЕ нужен; ставить его следует только при реальных
+    симптомах (вечный load, crash-loop `model-runtime` на fresh-volume).
+    ```sh
+    export NEUROCENTER_E2E_HOST_WORKAROUNDS=1
+    node scripts/test/release-candidate-e2e.test.mjs \
+      --candidate "$(git rev-parse <tag>)" --tag <tag> \
+      --manifest <config>/releases/<tag>/release-manifest.json \
+      --host-variant B
+    ```
 
 Драйвер работает только с чистого checkout (F1) и не трогает main-worktree. Конфиг-каталоги для F2 (×2) и F4 — свои копии оператора (`cp`, 0700) с переписанной `NEUROCENTER_CONFIG_DIR`; повторный запуск не ломается stale `schema-initialization.json`.
 

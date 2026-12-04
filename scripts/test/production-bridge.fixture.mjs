@@ -5,8 +5,18 @@ const bridgeVersion = JSON.parse(
     await readFile(new URL('../../mcp/neurocenter-asset-sync/package.json', import.meta.url), 'utf8'),
 ).version;
 
-/** Проверяет новые маршруты через настоящий HTTPS gateway в одноразовом production-стеке. */
-export async function verifyProductionBridge({ check, request, query }) {
+/**
+ * Проверяет новые маршруты через настоящий HTTPS gateway в одноразовом production-стеке.
+ *
+ * `platform` задаёт платформу автономного архива MCP, который раздаёт gateway.
+ * Стейк-фикстур (production-stack.mjs) и штатный production ожидают `darwin-arm64`
+ * (мультиплатформенная поставка оператора). Однако приёмка кандидата в замкнутом
+ * контуре (release-candidate-e2e) собирает автономный мост ТОЛЬКО для платформы
+ * хоста (`bridge-dist/runtime` содержит один `tgz`, например `linux-x64`), поэтому
+ * драйвер передаёт сюда платформу реального архива и импортирует её в каталог.
+ * Значение по умолчанию сохраняет поведение штатного production-стека без изменений.
+ */
+export async function verifyProductionBridge({ check, request, query, platform = 'darwin-arm64' }) {
     const channel = (route, body = {}, token) =>
         request('/api/device-channel/' + route, {
             method: 'POST',
@@ -17,7 +27,7 @@ export async function verifyProductionBridge({ check, request, query }) {
     const token = randomBytes(32).toString('hex');
     let deviceId;
     await check('Автономный архив MCP доступен по HTTPS с SHA256; неизвестная платформа даёт 404', async () => {
-        const file = `/api/bridge/runtime/neurocenter-asset-sync-darwin-arm64-${bridgeVersion}.tgz`;
+        const file = `/api/bridge/runtime/neurocenter-asset-sync-${platform}-${bridgeVersion}.tgz`;
         const manifest = await request(file + '.json');
         assert.equal(manifest.status, 200);
         const sha = await request(file + '.sha256');
@@ -27,7 +37,7 @@ export async function verifyProductionBridge({ check, request, query }) {
         assert.equal(archive.status, 200);
         assert.equal(Number(archive.headers['content-length']), manifest.data.bytes);
         assert.equal(archive.headers['cache-control'], 'no-store');
-        assert.equal((await request(file.replace('darwin-arm64', 'unsupported'))).status, 404);
+        assert.equal((await request(file.replace(platform, 'unsupported'))).status, 404);
         const script = await request('/api/bridge/install.sh?reconnect=1');
         assert.equal(script.status, 200);
         assert.ok(script.data.includes("RECONNECT='1'"));
@@ -114,7 +124,7 @@ export async function verifyProductionBridge({ check, request, query }) {
                 message: 'Проверка без доступа к компьютеру',
                 result: { root: '/fixture' },
             };
-            query('catalog', `UPDATE bridge_jobs SET lease_until=now()-interval '1 second' WHERE id='${jobId}'`);
+            await query('catalog', `UPDATE bridge_jobs SET lease_until=now()-interval '1 second' WHERE id='${jobId}'`);
             assert.equal(
                 (await request('/api/device-jobs')).data.find((item) => item.id === jobId).state,
                 'reconciling',
@@ -126,7 +136,7 @@ export async function verifyProductionBridge({ check, request, query }) {
             assert.equal((await channel(`jobs/${jobId}/complete`, body, token)).data.repeated, false);
             assert.equal((await channel(`jobs/${jobId}/complete`, body, token)).data.repeated, true);
             assert.equal(
-                query('catalog', `SELECT state FROM operations WHERE operation_id='bridge-${jobId}'`),
+                await query('catalog', `SELECT state FROM operations WHERE operation_id='bridge-${jobId}'`),
                 'SUCCEEDED',
             );
         },
@@ -134,7 +144,7 @@ export async function verifyProductionBridge({ check, request, query }) {
     await check(
         'Продление истёкшего подключения через gateway сохраняет ID и журнал, старый ключ больше не действует',
         async () => {
-            query('catalog', `UPDATE bridge_devices SET expires_at=now()-interval '1 second' WHERE id='${deviceId}'`);
+            await query('catalog', `UPDATE bridge_devices SET expires_at=now()-interval '1 second' WHERE id='${deviceId}'`);
             assert.equal((await request('/api/devices')).data[0].requiresReconnect, true);
             const candidate = randomBytes(32).toString('hex');
             const pair = await channel(
