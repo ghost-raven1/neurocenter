@@ -26,14 +26,13 @@ risk = "medium"
 [[entry]]
 id = 3
 type = "story"
-title = "Платформа в fixture — производная от хоста"
-description = "Fixture дефолтил `platform` в `darwin-arm64`; хост — `linux-x64`, поэтому ре-прогон без явного `--platform=` промахивался по цели и получал 404 на bridge-архиве. Фикс: дефолт = host (`process.platform + arch`), `--platform=` — только кросс-целевая проверка. Задокументировать, что `--platform=` служит для верификации на другую цель, а не для повторного использования дефолта."
-verify = "Прогон без `--platform=` на linux-x64 импортирует `linux-x64-0.9.28`; прогон с `--platform=darwin-arm64` — 404 для неизвестной платформы (ожидаемо)."
+title = "Драйвер передаёт платформу реального автономного архива моста"
+description = "Fixture дефолтит `platform` в `darwin-arm64` — это ОСОЗНАННО (мультиплатформенная поставка штатного production-стека). Но приёмка кандидата в замкнутом контуре собирает автономный мост только для платформы хоста: `bridge-dist/runtime` содержит ОДИН tgz (`neurocenter-asset-sync-<target>-<version>.tgz`). Драйвер ИЗВЛЕКАЕТ `bridge.target` из имени реального архива (например `linux-x64`) и передаёт его в `verifyProductionBridge({ platform: bridge.target })`, а не полагается на дефолт `darwin-arm64` — иначе на хосте `linux-x64` импортировался бы архив за `darwin-arm64` и промахивался по цели (404 на `/api/bridge/runtime/...-${platform}-...`). Зафиксировать контракт: дефолт fixture = штатный production (`darwin-arm64`), реальная платформа приёмки — всегда от драйвера."
+verify = "На хосте linux-x64 драйвер импортирует `linux-x64-<version>` (не `darwin-arm64`); проверка неизвестной платформы (например `unsupported`) даёт 404; без передачи platform fixture отрабатывает по дефолту `darwin-arm64` (штатный стек)."
 covers = ["R1"]
 after = []
 hitl = false
 risk = "low"
-
 [[entry]]
 id = 4
 type = "story"
