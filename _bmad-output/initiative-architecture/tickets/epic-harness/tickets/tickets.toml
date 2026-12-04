@@ -1,5 +1,5 @@
 # Сторис эпика epic-harness. Порядок таблиц = порядок сборки.
-# next_id = 8
+# next_id = 9
 
 [[entry]]
 id = 1
@@ -87,3 +87,14 @@ covers = ["R1"]
 after = []
 hitl = false
 risk = "low"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Контракт манифеста: monitoringImages не дропается (buildReleaseManifest + captureActuals)"
+description = "Оффлайн-сьют release-candidate-e2e: F3 и F6 стабильно красные. Корень: `buildReleaseManifest` (scripts/production/release-manifest.mjs) принимает `{commit, release, images, postgresImage, nodeExporterImage, supply, migrations}` и НЕ принимает/не возвращает `monitoringImages`, а `captureActuals` его тоже не вычисляет. Поэтому `syntheticManifest` (тест-хелпер в release-candidate-e2e.test.mjs) даёт `manifest.monitoringImages === undefined`: F3 `monitoringDrift.monitoringImages.prometheus = ...` → Cannot set properties of undefined; F6 `report.digests.monitoringImages` → undefined → validateE2eReport fail «digests.monitoringImages.prometheus отсутствует». Live-путь runLive читает operator-манифест с диска (validateReleaseManifest), не через buildReleaseManifest — поэтому реальный GO-прогон не ломается. Фикс: провести monitoringImages через fetch/инспекцию prometheus+alertmanager образов в captureActuals и через buildReleaseManifest (опционально расширить verifyReleaseManifest), чтобы F3/F6 оффлайн-гейт был зелёным."
+verify = "Сьютест release-candidate-e2e: F3 и F6 зелёные; manifest.monitoringImages присутствует после buildReleaseManifest; validateE2eReport на собранном манифесте проходит."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "medium"
