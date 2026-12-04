@@ -73,7 +73,11 @@ export async function verifyProductionBridge({ check, request, query, platform =
             assert.equal(connected.data.token, undefined);
             assert.equal((await channel('pair/poll', { deviceCode: pair.data.deviceCode })).data.deviceId, deviceId);
             assert.equal((await channel('identity', {}, token)).data.id, deviceId);
-            assert.equal((await request('/api/devices')).data.length, 1);
+            // Idempotency: against a persistent production stack a prior run may have left
+            // devices for this actor, so the list can hold more than one row. Assert OUR
+            // deviceId is present instead of an absolute count === 1.
+            const devicesAfterPairing = (await request('/api/devices')).data;
+            assert.ok(devicesAfterPairing.find((item) => item.id === deviceId));
         },
     );
     await check(
@@ -145,7 +149,12 @@ export async function verifyProductionBridge({ check, request, query, platform =
         'Продление истёкшего подключения через gateway сохраняет ID и журнал, старый ключ больше не действует',
         async () => {
             await query('catalog', `UPDATE bridge_devices SET expires_at=now()-interval '1 second' WHERE id='${deviceId}'`);
-            assert.equal((await request('/api/devices')).data[0].requiresReconnect, true);
+            // Idempotency: access OUR device row by id (data[0] shifts when a prior run
+            // left additional devices for this actor on a persistent stack).
+            assert.equal(
+                (await request('/api/devices')).data.find((item) => item.id === deviceId)?.requiresReconnect,
+                true,
+            );
             const candidate = randomBytes(32).toString('hex');
             const pair = await channel(
                 'pair/start',
@@ -162,7 +171,8 @@ export async function verifyProductionBridge({ check, request, query, platform =
             assert.equal((await channel('identity', {}, token)).status, 401);
             assert.equal((await channel('identity', {}, candidate)).data.id, deviceId);
             assert.equal((await request('/api/device-jobs')).data.find((item) => item.id === jobId).state, 'succeeded');
-            assert.equal((await request('/api/devices')).data.length, 1);
+            // Idempotency: assert OUR deviceId is present (not absolute count === 1).
+            assert.ok((await request('/api/devices')).data.find((item) => item.id === deviceId));
         },
     );
 }

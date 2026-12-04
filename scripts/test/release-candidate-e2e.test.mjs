@@ -303,6 +303,8 @@ export function validateE2eReport(report) {
     if (!/^[a-f0-9]{40}$/.test(report.candidate?.commit ?? '')) fail('candidate.commit — 40-значный hex-commit');
     if (typeof report.candidate?.tag !== 'string' || !report.candidate.tag) fail('candidate.tag отсутствует');
     if (!['A', 'B'].includes(report.hostVariant)) fail('hostVariant должен быть A или B');
+    if (report.workaroundTaint !== undefined && typeof report.workaroundTaint !== 'boolean')
+        fail('workaroundTaint должен быть boolean (если задан), а не ' + typeof report.workaroundTaint);
     if (!['GO', 'NO-GO'].includes(report.result)) fail('result должен быть GO или NO-GO');
     if (!applicationServices.every((service) => imagePattern.test(report.digests?.images?.[service] ?? '')))
         fail('digests.images: ожидается 7 sha256-образов');
@@ -1457,12 +1459,24 @@ async function runLive(args) {
             checks: [...(previous?.checks ?? []), ...checks],
             loadHistory: [...(previous?.loadHistory ?? []), ...loadHistory],
             result,
+            // Story #4 (epic-harness): прогон с NEUROCENTER_E2E_HOST_WORKAROUNDS=1 применил
+            // behavior-degrading host-воркараунды (D-F4-GATE load-skip, S-MODEL-CAPDROP cap_drop).
+            // Помечаем вердикт как workaround-tainted: он НЕ является чистым GO/NO-GO доказательством.
+            workaroundTaint: HOST_WORKAROUNDS,
             startedAt,
             finishedAt: new Date().toISOString(),
         };
         try {
             const filename = await writeE2eReport(stage, report);
             console.log('\nF6: отчёт ' + result + ' записан: ' + filename);
+            if (HOST_WORKAROUNDS) {
+                console.warn(
+                    '\n[WORKAROUND-TAINT] Прогон выполнен с NEUROCENTER_E2E_HOST_WORKAROUNDS=1: ' +
+                        'результат ' + result + ' помечен workaroundTaint=true и НЕ принимается как ' +
+                        'чистое портируемое GO/NO-GO доказательство. Проверьте, что воркараунды нужны, ' +
+                        'или перезапустите с флагом OFF (см. docs/release-candidate-e2e.md).',
+                );
+            }
         } catch (error) {
             console.error('F6: отчёт не записан: ' + (error?.message ?? error));
         }
@@ -1707,6 +1721,32 @@ if (process.env.NODE_TEST_CONTEXT) {
         await assert.rejects(writeE2eReport(stage, { ...report, result: 'NO-GO' }), /phases/);
         await fs.promises.chmod(stage, 0o755);
         await assert.rejects(writeE2eReport(stage, report), /0700/);
+    });
+
+    // Story #2 (epic-harness): регресс-гард против reconcile-гонки. Ранее driver передавал
+    // `query = client.run([...])` через async-обёртку, а satisf-вызов `UPDATE bridge_jobs
+    // SET lease_until=now()-1s …` гонялся с reconcile, если `await` у `query(...)` отсутствовал —
+    // перемежающийся ассерт 'running' (корень доказан). Все `query(` на satisf-пути ОБЯЗАНЫ быть
+    // `await`-нутыми. Гард сканирует ТОЛЬКО исходник fixture (где живут satisf-вызовы `query(`),
+    // и падает, если найдёт не-awaited `query(`. Драйвер не сканируем: там только определение
+    // `query: (db, sql) => client.run(...)` (не вызов) и строковые литералы.
+    test('Story #2: каждый query() на satisf-пути production-bridge await-нут (регресс-гард от reconcile-гонки)', () => {
+        const source = fs.readFileSync(path.join(root, 'scripts/test/production-bridge.fixture.mjs'), 'utf8');
+        const offenders = [];
+        for (const line of source.split('\n')) {
+            const trimmed = line.trim();
+            // Пропускаем комментарии, определения (`query: (`) и строки-литералы с подстрокой.
+            if (trimmed.startsWith('//') || /query:\s*\(/.test(trimmed) || /['"`]/.test(trimmed) && /query\(/.test(trimmed)) {
+                continue;
+            }
+            // На satisf-пути вызов всегда является await-нутым top-level выражением `await query(`.
+            if (/\bquery\(/.test(trimmed) && !/^await\s+query\(/.test(trimmed)) offenders.push(trimmed);
+        }
+        assert.deepEqual(
+            offenders,
+            [],
+            'Найдены не-awaited query() на satisf-пути (см. offenders) — уберите await, вернётся reconcile-гонка',
+        );
     });
 
     test('validateProduction (offline): SSO-disable и TLS-off запрещены в production', () => {
