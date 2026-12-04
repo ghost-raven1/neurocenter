@@ -420,7 +420,9 @@ test('bootstrap: live PG + dist + автономные пакеты (healthy + O
 const activeClis = new Set();
 
 const spawnCli = (env, opts = {}) => {
-    const proc = spawn(process.execPath, [cliPath], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Own process group: teardown must reap the whole executor tree (CLI → agent → engine),
+    // not just the direct child — otherwise the engine outlives the file inside the step group.
+    const proc = spawn(process.execPath, [cliPath], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let output = '';
     proc.stdout.on('data', (chunk) => (output += chunk.toString()));
     proc.stderr.on('data', (chunk) => (output += chunk.toString()));
@@ -435,11 +437,7 @@ const spawnCli = (env, opts = {}) => {
                     if (proc.exitCode !== null || proc.signalCode !== null)
                         return resolve({ code: proc.exitCode, signal: proc.signalCode });
                     if (Date.now() - t0 > timeoutMs) {
-                        try {
-                            proc.kill('SIGKILL');
-                        } catch {
-                            /* best effort */
-                        }
+                        killTree(proc.pid, 'SIGKILL');
                         return resolve({ code: null, signal: 'SIGKILL(timeout)' });
                     }
                     setTimeout(check, 200);
@@ -454,15 +452,24 @@ const spawnCli = (env, opts = {}) => {
     return { cli, started };
 };
 
+/** Signal the whole owned group; ESRCH means the group is already gone. */
+const killTree = (pid, signal) => {
+    if (!pid) return;
+    try {
+        process.kill(-pid, signal);
+    } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
+    }
+};
+
+/** Kill the whole executor group, even when the leader is already dead (hard-killed mid-run). */
 const killCli = async (cli) => {
     if (!cli || cli.killed) return;
     cli.killed = true;
     activeClis.delete(cli);
-    if (cli.proc.exitCode === null && cli.proc.signalCode === null) {
-        cli.proc.kill('SIGTERM');
-        await cli.waitExit(15000);
-        if (cli.proc.exitCode === null && cli.proc.signalCode === null) cli.proc.kill('SIGKILL');
-    }
+    killTree(cli.proc.pid, 'SIGTERM');
+    await cli.waitExit(15000);
+    killTree(cli.proc.pid, 'SIGKILL');
 };
 
 /**
@@ -870,15 +877,7 @@ test('teardown', async (t) => {
     }
 });
 process.on('exit', () => {
-    for (const cli of [...activeClis]) {
-        if (cli.proc.exitCode === null && cli.proc.signalCode === null) {
-            try {
-                cli.proc.kill('SIGKILL');
-            } catch {
-                /* best effort */
-            }
-        }
-    }
+    for (const cli of [...activeClis]) killTree(cli.proc.pid, 'SIGKILL');
     if (container) {
         try {
             execFileSync('docker', ['rm', '-f', container], { timeout: 10000, stdio: 'pipe' });
