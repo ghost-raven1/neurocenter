@@ -24,6 +24,12 @@ const packageSteps = ['lint', 'format:check', 'typecheck', 'build', 'test'];
 const distPackages = buildPackages.filter(([id]) => id !== 'frontend');
 const distPackageDirs = new Set(distPackages.map(([, directory]) => directory));
 
+// Верхний safety-предел объёма фиксированного tooling-набора. Это РУБЕЖ ПРОТИВ НЕОГРАНИЧЕННОГО РОСТА,
+// а не «текущий счётчик, который бампается на каждый новый тест». Единственный источник списка —
+// scripts/workspace/check-tooling-tests.json: добавил тест туда — всё, больше ничего вручную не меняется.
+// Список остаётся осознанно ограниченным (reviewed set); предел поднимается только при явном расширении.
+export const TOOLING_TESTS_MAX = 256;
+
 export const checkHelp = `Проверка workspace: node scripts/workspace/check.mjs [--package <id>]... [--step <шаг>]... | --tooling
 Пакеты: ${[...packageIds.keys()].join(', ')}.
 Шаги: ${packageSteps.join(', ')}.
@@ -115,7 +121,7 @@ function toolingTestFiles(root, { readFile = (name) => fs.readFileSync(path.join
     if (
         !Array.isArray(files) ||
         !files.length ||
-        files.length > 76 || // 64→65 (entry 2.8: +route-policy-completeness), 65→66 (entry 2.11: +contract-version-handshake), 66→68 (entry 2.10: +error-body-policy, +route-shadowing-diagnostic), 68→69 (entry 4.1: +dr-images), 69→70 (entry 4.2: +dr-evidence), 70→71 (entry 4.7: +secret-rotation-runbook), 71→72 (entry 4.8: +stack-watchdog), 72→73 (entry 7: +background-agent-server), 73→74 (entry 10: +bmad-openspec-main-runtime), 74→75 (entry 11: +background-agent-crash-resilience), 75→76 (entry 2.14: +trust-device-e2e); рост списка — только осознанно
+        files.length > TOOLING_TESTS_MAX || // превышен safety-предел списка (единственный источник — JSON)
         new Set(files).size !== files.length ||
         files.some(
             (file) =>

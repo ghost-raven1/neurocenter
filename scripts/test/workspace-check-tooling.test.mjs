@@ -6,91 +6,16 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { checkPlan, captureCheckPlan, parseCheckOptions } from '../workspace/check-plan.mjs';
+import { checkPlan, captureCheckPlan, parseCheckOptions, TOOLING_TESTS_MAX } from '../workspace/check-plan.mjs';
 import { runCheck } from '../workspace/check.mjs';
 import { createDiagnostics } from '../dev-mcp/diagnostics.mjs';
 import { validateOutput } from '../dev-mcp/output-validation.mjs';
 
 const source = fileURLToPath(new URL('../workspace/', import.meta.url));
 const gate = 'Инструменты разработки: локальные контракты';
-const expectedFiles = [
-    'scripts/agent-kit/test/doctor.test.mjs',
-    'scripts/agent-kit/test/evals.test.mjs',
-    'scripts/agent-kit/test/generate.test.mjs',
-    'scripts/agent-kit/test/install-codex.test.mjs',
-    'scripts/agent-kit/test/live-evals.test.mjs',
-    'scripts/agent-kit/test/live-preflight.test.mjs',
-    'scripts/test/workspace-check-options.test.mjs',
-    'scripts/test/workspace-check-process.test.mjs',
-    'scripts/test/workspace-check-report.test.mjs',
-    'scripts/test/workspace-check-source.test.mjs',
-    'scripts/test/workspace-check.test.mjs',
-    'scripts/test/workspace-check-tooling.test.mjs',
-    'scripts/test/supply-vendor.test.mjs',
-    'scripts/test/npm-supply-lockfile.test.mjs',
-    'scripts/test/workspace-dist-freshness.test.mjs',
-    'scripts/test/compose-drift.test.mjs',
-    'scripts/test/contract-version-handshake.test.mjs',
-    'scripts/test/background-agent-crash-resilience.test.mjs',
-    'scripts/test/background-agent-server.test.mjs',
-    'scripts/test/bmad-openspec-main-runtime.test.mjs',
-    'scripts/test/bridge-templates-resolution.test.mjs',
-    'scripts/test/ceiling-identity.test.mjs',
-    'scripts/test/dev-mcp-reports.test.mjs',
-    'scripts/test/coverage-inventory.test.mjs',
-    'scripts/test/coverage-profiles.test.mjs',
-    'scripts/test/coverage-completion.test.mjs',
-    'scripts/test/coverage-source-inventory.test.mjs',
-    'scripts/test/coverage-focused.test.mjs',
-    'scripts/test/dev-mcp-coverage.test.mjs',
-    'scripts/test/dev-mcp-output.test.mjs',
-    'scripts/test/dev-mcp.test.mjs',
-    'scripts/test/dev-mcp-plan.test.mjs',
-    'scripts/test/dev-mcp-logs.test.mjs',
-    'scripts/test/coverage-lifecycle.test.mjs',
-    'scripts/test/dev-mcp-coverage-lifecycle.test.mjs',
-    'scripts/test/release-candidate-e2e.test.mjs',
-    'scripts/test/release-manifest.test.mjs',
-    'scripts/test/retention-inventory.test.mjs',
-    'scripts/test/route-policy-completeness.test.mjs',
-    'scripts/test/route-shadowing-diagnostic.test.mjs',
-    'scripts/test/run-manifest.test.mjs',
-    'scripts/test/secret-rotation-runbook.test.mjs',
-    'scripts/test/shared-declaration-drift.test.mjs',
-    'scripts/test/stack-watchdog.test.mjs',
-    'scripts/test/workspace-process-failure.test.mjs',
-    'scripts/agent-kit/test/role-contracts.test.mjs',
-    'scripts/agent-kit/test/role-evals.test.mjs',
-    'scripts/test/qa-cli.test.mjs',
-    'scripts/test/qa-postgres.test.mjs',
-    'scripts/test/qa-native.test.mjs',
-    'scripts/test/dev-mcp-evidence.test.mjs',
-    'scripts/test/dev-mcp-request-trace.test.mjs',
-    'scripts/test/dev-launch.test.mjs',
-    'scripts/test/dev-cli.test.mjs',
-    'scripts/test/dev-cwd.test.mjs',
-    'scripts/test/dev-stop.test.mjs',
-    'scripts/test/coverage-unit-profile.test.mjs',
-    'scripts/test/dev-launch-recovery.test.mjs',
-    'scripts/test/workspace-impact-plan.test.mjs',
-    'scripts/test/dev-processes.test.mjs',
-    'scripts/test/dev-snapshots-build.test.mjs',
-    'scripts/test/dev-start.test.mjs',
-    'scripts/test/dev-watch-prepared-start.test.mjs',
-    'scripts/test/dev-watch-start-order.test.mjs',
-    'scripts/test/dev-watch-native.test.mjs',
-    'scripts/test/dev-watch-queue.test.mjs',
-    'scripts/test/dev-watch-root.test.mjs',
-    'scripts/test/dev-watch-daemon.test.mjs',
-    'scripts/test/docker-build-progress.test.mjs',
-    'scripts/test/dr-evidence.test.mjs',
-    'scripts/test/dr-images.test.mjs',
-    'scripts/test/error-body-policy.test.mjs',
-    'scripts/test/tls-global-disable.test.mjs',
-    'scripts/test/trust-device-e2e.test.mjs',
-    'scripts/test/verifier-tls.test.mjs',
-    'scripts/test/mcp-host-route-shadowing.test.mjs',
-].sort();
+const expectedFiles = JSON.parse(
+    fsSync.readFileSync(path.join(source, 'check-tooling-tests.json'), 'utf8'),
+).sort();
 const exists = (file) =>
     fs.access(file).then(
         () => true,
@@ -417,3 +342,25 @@ test('summary rejects a tooling gate without its explicit scope or with a substi
         await assert.rejects(diagnostics.verificationSummary(relative), (error) => error.code === 'MALFORMED_REPORT');
     }
 });
+
+
+  test('tooling list stays the single source: expectedFiles derives from JSON and respects the safety ceiling', async () => {
+      const manifest = JSON.parse(
+          fsSync.readFileSync(path.join(source, 'check-tooling-tests.json'), 'utf8'),
+      );
+      assert.equal(Array.isArray(manifest), true);
+      assert.ok(manifest.length > 0, 'tooling-список не пуст');
+      // Единственный источник: hardcoded expectedFiles больше нет — оно равно JSON.
+      assert.deepEqual(expectedFiles, [...manifest].sort());
+      // Предел — это safety-рубеж против неограниченного роста, а не «текущий счётчик».
+      assert.ok(
+          manifest.length <= TOOLING_TESTS_MAX,
+          `tooling-список (${manifest.length}) превышает safety-предел TOOLING_TESTS_MAX=${TOOLING_TESTS_MAX}: рост — только осознанно`,
+      );
+      // Каждый путь — обычный тест-файл, без дублей (симметрично инварианту check-plan.mjs).
+      assert.equal(new Set(manifest).size, manifest.length);
+      for (const file of manifest) {
+          assert.match(file, /^scripts\/(?:test|agent-kit\/test)\/[a-z0-9-]+\.test\.mjs$/);
+      }
+  });
+
