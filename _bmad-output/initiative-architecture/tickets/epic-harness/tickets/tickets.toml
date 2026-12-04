@@ -1,0 +1,90 @@
+# Сторис эпика epic-harness. Порядок таблиц = порядок сборки.
+# next_id = 8
+
+[[entry]]
+id = 1
+type = "story"
+title = "Fixture production-bridge идемпотентен на ре-прогоне"
+description = "production-bridge.fixture.mjs жёстко ассертит `(await request('/api/devices')).data.length === 1` (строки 76, 162). На ре-прогоне (`--phase F4,F5,F6` resume против постоянного compose-стека с сохранёнными volumes) каталог уже содержит устройство из предыдущего прогона → bridge_devices растёт → `2 !== 1` → ложный NO-GO, хотя каждый phase (F4/F5/H5) проходит. Фикс: перевести ассерт на дельту/минимум (snapshot count на старте и ассерт «вырос ≥», либо минимум `>= 1`), зафиксировать, что GO-доказательство авторитетно только со свежего стека/volume. Не менять свежий-стек-контракт."
+verify = "Два последовательных прогона against persistent stack: первый — GO, второй (resume) — больше не падает по счётчику устройств; свежий прогон со свежего стека — GO."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Reconcile-гонка: await на все query() + регресс-тест"
+description = "Driver передавал `query = client.run([...])` через async-обёртку; satisf-вызов `UPDATE bridge_jobs SET lease_until=now()-1s …` без `await` гонялся с reconcile, давая перемежающийся ассерт `'running'` (корень доказан). Фикс уже внесён (3x await). Добавить регресс-тест (линт/статик), не допускающий un-awaited `run(` на query-пути, чтобы фикс не потерялся. Подтвердить, что 'running' race больше не воспроизводится."
+verify = "Прогон e2e не ловит `'running'`-race; регресс-тест падает, если убрать `await` у любого `run(` на query-пути."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Платформа в fixture — производная от хоста"
+description = "Fixture дефолтил `platform` в `darwin-arm64`; хост — `linux-x64`, поэтому ре-прогон без явного `--platform=` промахивался по цели и получал 404 на bridge-архиве. Фикс: дефолт = host (`process.platform + arch`), `--platform=` — только кросс-целевая проверка. Задокументировать, что `--platform=` служит для верификации на другую цель, а не для повторного использования дефолта."
+verify = "Прогон без `--platform=` на linux-x64 импортирует `linux-x64-0.9.28`; прогон с `--platform=darwin-arm64` — 404 для неизвестной платформы (ожидаемо)."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Хост-воркараунды по умолчанию выключены + taint-разметка вердикта"
+description = "Два security/behavior-degrading host-воркараунда (load-gate skip `D-F4-GATE`, `cap_drop` removal `S-MODEL-CAPDROP`) гейтнуты за `NEUROCENTER_E2E_HOST_WORKAROUNDS=1` (default OFF = портируемо/безопасно). Добавить разметку: прогон с флагом помечается как workaround-tainted и не принимается как чистый GO/NO-GO (предупреждение, а по решению оператора — блок). Зафиксировать контракт в runbook."
+verify = "По умолчанию (флаг OFF) воркараунды не применяются; прогон с флагом ON помечает вердикт workaround-tainted и/или выводит предупреждение."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Единственный источник канонической сборки bridge-runtime"
+description = "Bridge-runtime 0.9.28 перепаковывается недетерминированно: две generation-директории (ryrv33/UYyPPM) с тем же buildId/sourceCommit/nodeVersion/probeEngine sha дают РАЗНЫЙ размер и sha256. Канонический выбор должен быть всегда через `.run/dev-bridge/runtime/current.json` (UYyPPM), а не «новейший каталог». Добавить инвариант/гард: выбор только через current.json; sha256 в supply-манифесте совпадает. Опционально — тест двух сборок на идентичный sha256, либо документировать, почему недетерминированно."
+verify = "Гард падает, если сборка выбирается не через current.json; sha256 в supply-манифесте = sha256 кандидата из current.json."
+covers = ["R1"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Регистрация tooling-теста — единый источник"
+description = "Регистрация нового tooling-теста — 3-местное изменение: (1) scripts/workspace/check-tooling-tests.json, (2) cap в check-plan.mjs, (3) hardcoded `expectedFiles` в scripts/test/workspace-check-tooling.test.mjs. Забыть (3) → ENOENT. Фикс: вывести `expectedFiles` из check-tooling-tests.json (единственный источник) или добавить линт, падающий при рассинхронизации трёх мест."
+verify = "Новый tooling-тест регистрируется одним изменением; линт падает при рассинхронизации (3 мест) и проходит при согласованности."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Базовый снапшот пред-существующих красных"
+description = "Базовый `main` уже красный: feature-flags-infra (volumeKeys 8 vs 10), lint:root ~120 ошибок в 32 файлах, format:check 32+32, backup-lock.test.ts TTL-флейк. Время тратится на перенос этих красных на новые изменения. Фикс: зафиксировать `/base-red.md` (или снапшот-артефакт) с перечнем известных пред-существующих провалов + почему не чейзим, чтобы diff green/red был однозначным для ревьюера."
+verify = "Снапшот существует и актуален; при прогоне новых изменений пред-существующие красные не атрибутируются регрессией."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Структурное: стандартизация verify-раннера и мемлог-индекс (опц.)"
+description = "Tier 3, по согласованию: (1) единый детерминированный verify-раннер `scripts/test/run-verify.mjs` (правильный node, все сьюты, машиночитаемый отчёт для ревьюера); (2) структурированный статус-индекс эпик→сторис→статус→commit в машиночитаемый файл, чтобы `.memlog.md` (180KB) не был единственным запрашиваемым хранилищем; (3) изоляция docker-DNS/CA/registry pain (ipv4first, ca-dev-bundle, registry env, --host-variant A|B). По решению оператора выносится отдельными `improv-` сторис (маркировка structural)."
+verify = "verify-раннер работает и выдаёт машиночитаемый отчёт; статус-индекс читаем без парсинга memlog."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "low"

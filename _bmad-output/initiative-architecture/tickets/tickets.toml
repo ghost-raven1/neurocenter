@@ -1,5 +1,5 @@
 # Эпики инициативы. Порядок таблиц = порядок сборки.
-# next_id = 13
+# next_id = 14
 
 [[epic]]
 id = 1
@@ -95,3 +95,11 @@ title = "Каталог: системные ассеты и внешние ре�
 description = "Расширение каталога по решению пользователя 2026-11-10 (два вопроса, оба закрыты): (1) системные скиллы/MCP/плагины ЯВНО выделить — критерий «влияют на работоспособность системы и отдельных подсистем» (функциональная нагрузка, не prefix): core (neurocenter-bridge — device-канал, BRIDGE_CAPABILITIES), RAG-подсистема (mcp-opencode-rag, plugin-opencode-rag-plugin — prepared-source RAG_PLUGIN_SOURCE + rag-installation-authority hosted-rag-core-v1/opencode-rag-ui-v1), подсистема системных ролей (skill-neurocenter-project-context/system-assistance/project-learning — контекст ролей coordinator/packager/indexer/ai-admin/autoconfigurator; skill-neurocenter-packaging), агент-команда по умолчанию (agent-planner/developer/reviewer/tester/documenter); (2) ПЯТЬ внешних репозиториев полноценно перенести и запаковать «из коробки»: opencode-see-image (plugin, pinned 091becb), ui-ux-pro-max-skill (skill, pinned 4f2dbb6), BMAD-METHOD (бандл skills/ 32, pinned main@11-08), alibaba/open-code-review (CLI npm @alibaba-group + Claude-plugin, pinned main@11-10), Fission-AI/OpenSpec (CLI npm @fission-ai/openspec 1.17.0 + 12 skills, pinned main@11-09). Формат — венединг по прецеденту components/codex-connector: component (source + SOURCE.json с pinned commit/SHA-описью) + metadata-карта + recipe + index/manifest + re-pin (FR-201/203: SHA-опись, провенанс). Параллельно с остатком эпика 2 (директива пользователя); re-pin (12.7) — после мержа 2.7/2.10, чтобы не конфликтовать по pin-каскаду. Решения пользователя 2026-11-10 (зафиксированы в 12.1): (а) системные 12 ассетов = ОБЯЗАТЕЛЬНАЯ установка на компьютер; (б) = ПО УМОЛЧАНИЮ в проект, снятие недоступно; (в) МОДЕЛИ ВРЕМЕННО ИЗ ПОСТАВКИ — дефолтные модели всех подсистем (чат/vision/embedding) и ключи провайдеров берутся из конфигурации opencode на компьютере; модель-ассеты остаются в каталоге как возможность хостинга (по желанию, FR-601 сохраняется), в required-набор/project-дефолт не входят; (г) нет конфигов opencode → предлагать заполнить (онбординг-шаг), тихого fallback нет. Открытые решения в тикетах: kind для CLI-ассетов (tool vs plugin+skill), бандл vs отдельные скиллы (BMAD/OpenSpec)."
 covers = ["R12"]
 after = []
+  
+  [[epic]]
+  id = 13
+  slug = "epic-harness"
+  title = "Гарнес и стабильность производственной приёмки"
+  description = "E2E/приёмочный гарнес — портируемый и детерминированный: fixture идемпотентен на ре-прогоне (счётчик устройств — дельта, не абсолют), reconcile-гонка закрыта (await + регресс-тест), платформа — производная от хоста, хост-воркараунды по умолчанию выключены и taint-размечают вердикт; единственный источник канонической сборки bridge-runtime (current.json); регистрация tooling-теста — единый источник; пред-существующие красные зафиксированы базовым снапшотом. Основано на фактических исправлениях при приёмке REL-01 (1.13, GO 299 проверок); консолидирует их + добавляет регрессионную/гард-структуру для последующих приёмок (RES-01/TRUST-01/P0)."
+  covers = ["R1", "R10"]
+  after = [{ epic = 1, needs = "гарес относится к приёмочному пути кандидата релиза (1.13), базис которого в release-baseline" }]
