@@ -100,12 +100,18 @@ export async function prepareDevBridge({
                 'Автономный dev-мост не прошёл проверку версии, сборки, полного SDK и SHA-256. Прежняя поставка сохранена.',
             );
         const archive = path.join(generation, `neurocenter-asset-sync-${target}-${version}.tgz`);
+        // Единственный источник канона dev-поставки: current.json хранит и каталог, и его digest.
+        // Сначала сверяем digest архива (bridgeRuntimeCached уже валидировал .tgz/.json/.sha256),
+        // затем пинованный sha256 попадает в pointer — выбор не зависит от «новейшего каталога».
+        const sha256 = (await fs.readFile(archive + '.sha256', 'utf8')).trim();
+        if (!/^[a-f0-9]{64}$/.test(sha256))
+            throw new Error('Некорректный digest автономного dev-моста: ' + archive + '.sha256');
         pointer = path.join(directory, `.current-${process.pid}.json`);
         const file = await fs.open(pointer, 'wx', 0o600);
         pointerCreated = true;
         try {
             await file.writeFile(
-                JSON.stringify({ version, target, buildId, sourceCommit, directory: path.basename(generation) }) + '\n',
+                JSON.stringify({ version, target, buildId, sourceCommit, directory: path.basename(generation), sha256 }) + '\n',
             );
             await file.sync();
         } finally {

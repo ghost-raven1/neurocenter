@@ -38,6 +38,7 @@ async function fixture(t) {
             state.archiveBytes = bytes;
             const sha256 = createHash('sha256').update(bytes).digest('hex'),
                 archive = path.join(options.env.BRIDGE_RUNTIME_OUTPUT_DIR, name);
+            state.archiveSha256 = sha256;
             await fs.writeFile(archive, state.corrupt ? Buffer.from('corrupt') : bytes);
             await fs.writeFile(archive + '.sha256', sha256 + '\n');
             await fs.writeFile(
@@ -98,6 +99,7 @@ test('install builds current sources, packages only the host, then publishes a v
         buildId: f.buildId,
         sourceCommit: '1'.repeat(40),
         directory: path.basename(path.dirname(f.state.updateOptions.archive)),
+        sha256: f.state.archiveSha256,
     });
     assert.match(pointer.directory, /^generation-[\w-]+$/);
     assert.deepEqual(await fs.readFile(f.state.updateOptions.archive), f.state.archiveBytes);
@@ -451,3 +453,24 @@ for (const [script, source] of [
         assert.deepEqual(await fs.readdir(f.runtime), files);
     });
 }
+
+  test('a tampered current.json digest is rejected before install (canonical source guard)', async (t) => {
+      const f = await fixture(t);
+      await f.execute();
+      const pointerPath = path.join(f.runtime, 'current.json');
+      const pointer = JSON.parse(await fs.readFile(pointerPath, 'utf8'));
+      pointer.sha256 = 'f'.repeat(64);
+      await fs.writeFile(pointerPath, JSON.stringify(pointer) + '\n');
+      const messages = [];
+      const { applyPublishedDevBridge } = await import('../workspace/dev-bridge-startup.mjs');
+      const result = await applyPublishedDevBridge(
+          { root: f.root, environment: { ...process.env }, output: { warning: (text) => messages.push(text) } },
+          {},
+      );
+      assert.equal(result.updated, false);
+      assert.equal(result.reason, 'update-deferred');
+      assert.ok(
+          messages.some((text) => /не совпадает с архивом/.test(String(text))),
+          'guard не сработал: ' + messages.join(' | '),
+      );
+  });

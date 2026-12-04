@@ -34,7 +34,9 @@ async function publishedSupply(root) {
         !/^[a-f0-9]{40}$/.test(value.sourceCommit) ||
         value.target !== devBridgeTarget() ||
         typeof value.directory !== 'string' ||
-        !/^generation-[\w-]+$/.test(value.directory)
+        !/^generation-[\w-]+$/.test(value.directory) ||
+        typeof value.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(value.sha256)
     )
         throw Error('Некорректная версия, платформа или каталог dev-поставки.');
     const generation = path.join(directory, value.directory),
@@ -52,6 +54,9 @@ async function publishedSupply(root) {
     const metadata = JSON.parse(metadataSnapshot.bytes);
     if (!Number.isSafeInteger(metadata.bytes) || metadata.bytes <= 0 || metadata.bytes > 1024 ** 3)
         throw Error('Размер dev-архива превышает допустимый предел 1 ГиБ.');
+    // Канон: digest, пинованный в current.json, обязан совпадать с digest-ом архива (единый источник).
+    if (typeof metadata.sha256 !== 'string' || metadata.sha256 !== value.sha256)
+        throw Error('Канонический digest dev-поставки не совпадает с архивом (current.json != .tgz.json).');
     if (!(await bridgeRuntimeCached({ ...value, directory: generation, metadata })))
         throw Error('Dev-поставка не прошла проверку архива, SHA и метаданных. Повторите scripts/dev.sh install.');
     const checkoutDist = path.join(checkout, 'mcp/neurocenter-asset-sync/dist'),
@@ -76,7 +81,7 @@ async function publishedSupply(root) {
     return {
         root: checkout,
         archive,
-        sha256: metadata.sha256,
+        sha256: value.sha256,
         version: value.version,
         buildId: value.buildId,
         target: value.target,
