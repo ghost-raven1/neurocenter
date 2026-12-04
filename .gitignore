@@ -52,6 +52,8 @@ logs/
 .DS_Store
 deploy/production/local/
 .memlog.md
+# Производный статус-индекс (scripts/workspace/status-index.py) — не коммитить.
+_bmad-output/*/status-index.json
 
 # Переносимая локальная поставка ассетов; бинарники не коммитятся.
 /offline-assets/
