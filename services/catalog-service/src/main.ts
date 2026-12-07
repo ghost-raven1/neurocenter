@@ -5,20 +5,67 @@ import { ggufImportContentRoute } from '../../shared/gguf-import-route.cjs';
 import { ggufRequestTimeouts } from '../../shared/gguf-request-timeout.cjs';
 import { assetSourceArchiveRoute } from '../../shared/asset-source-archive-route.cjs';
 import '../../shared/runtime.cjs';
-import { createObservability } from '../../shared/observability.cjs';
+import { createObservability, recordErrorEvent } from '../../shared/observability.cjs';
+import { installCrashHandler } from '../../shared/crash-handler.cjs';
+import { loadCatalogConfig } from './config';
+import { formatConfigReport } from '../../shared/config.cjs';
+import { assertServiceVolumes } from '../../shared/volume-ownership.cjs';
+import { createLogger } from '../../shared/logging.cjs';
+import { createRequestContextMiddleware } from '../../shared/request-context.cjs';
+import { createPool } from './database/pool';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import express from 'express';
 
 import { AppModule } from './app.module';
 
+/** AD-O1/O2: единый JSON-логгер и correlation id (до observability — контекст для всех middleware). */
+const log = createLogger('catalog-service');
+
+/**
+ * AD-O5 (res-obs 6.10): crash-политика — uncaughtException/unhandledRejection →
+ * safe-лог → error-store (прямой PG, best-effort, ~2 s) → process.exit(1).
+ * «Catch и continue» запрещено: состояние процесса после uncaught неизвестно.
+ */
+const crashErrorPool = createPool(
+    { connectionString: process.env.CATALOG_PG_URL || 'postgresql://rag:rag@localhost:5432/catalog', max: 2 },
+    'crash-error-store',
+);
+installCrashHandler({
+    service: 'catalog-service',
+    log,
+    reportError: (event) =>
+        crashErrorPool.query(
+            'INSERT INTO error_events(id,service,ts,level,request_id,message,stack_hint) VALUES($1,$2,now(),$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING',
+            [event.id, event.service, event.level, event.requestId, event.message, event.stackHint],
+        ),
+    record: (level) => recordErrorEvent('catalog-service', level),
+});
+// Пул crash-пути закрывается на graceful-выходе, не удерживая event loop после Nest.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+        void crashErrorPool.end().catch(() => undefined);
+    });
+}
+
 /**
  * Точка входа каталожного microservice.
  */
 async function bootstrap(): Promise<void> {
+    // AD-9: окружение читается только через config-модуль; fail-fast с агрегированным отчётом.
+    const config = loadCatalogConfig();
+    log.info('configuration', { report: formatConfigReport(config.report) });
+    // AD-OP-6 (OQ-2): fail-closed проверка владельцев writable-томов (production-only).
+    assertServiceVolumes('catalog-service', [
+        process.env.PROJECTS_ROOT || '/data/projects',
+        process.env.BACKUP_DIR || '/app/backups',
+        process.env.RUNTIME_ARTIFACT_DIR || '/app/runtime-artifacts',
+        process.env.MODEL_STORAGE_PATH,
+    ]);
     const app = await NestFactory.create(AppModule, { bodyParser: false });
     app.enableShutdownHooks();
     app.use(ggufRequestTimeouts(app.getHttpServer()));
+    app.use(createRequestContextMiddleware());
     app.use(createObservability({ service: 'catalog-service' }).middleware);
     // Body-бюджет выравнивает цепь nginx 50m → gateway 50mb → catalog 50mb (entry 9, OQ2):
     // 40MB-запрос проходит всю цепь, а не умирает 413'ом глубоко в catalog (бывший 35mb).
@@ -47,10 +94,10 @@ async function bootstrap(): Promise<void> {
         }
         next();
     });
-    const port = process.env.PORT ? Number(process.env.PORT) : 4100;
+    const port = config.values.port;
 
-    await app.listen(port, process.env.BIND_HOST || '127.0.0.1');
-    console.log(`[catalog-service] listening on :${port}`);
+    await app.listen(port, config.values.bindHost);
+    log.info('listening', { port });
 }
 
 void bootstrap();

@@ -5,7 +5,16 @@ import { ggufImportContentRoute } from '../../shared/gguf-import-route.cjs';
 import { ggufRequestTimeouts } from '../../shared/gguf-request-timeout.cjs';
 import { assetSourceArchiveRoute } from '../../shared/asset-source-archive-route.cjs';
 import '../../shared/runtime.cjs';
-import { createObservability } from '../../shared/observability.cjs';
+import { createObservability, recordErrorEvent } from '../../shared/observability.cjs';
+import { installCrashHandler } from '../../shared/crash-handler.cjs';
+import { ErrorOutbox, deliverErrorEvents } from '../../shared/error-outbox.cjs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadGatewayConfig } from './config';
+import { formatConfigReport } from '../../shared/config.cjs';
+import { assertServiceVolumes } from '../../shared/volume-ownership.cjs';
+import { createLogger } from '../../shared/logging.cjs';
+import { createRequestContextMiddleware } from '../../shared/request-context.cjs';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Server as IoServer } from 'socket.io';
@@ -21,6 +30,35 @@ import { setupApiDocumentation } from './docs/setup-api-documentation';
 import { deviceChannelJson } from './proxy/device-channel-json';
 import { CATCH_ALL_ROW } from './proxy/route-policy';
 
+/** AD-O1/O2: единый JSON-логгер и correlation id (до observability — контекст для всех middleware). */
+const log = createLogger('api-gateway');
+
+/**
+ * AD-O5 (res-obs 6.10): crash-политика. Gateway без прямого PG: crash-событие
+ * в file outbox, фоновая доставка в catalog POST /internal/error-events.
+ */
+const errorOutbox = new ErrorOutbox(
+    process.env.ERROR_OUTBOX_PATH
+        ? path.resolve(process.env.ERROR_OUTBOX_PATH)
+        : path.join(os.tmpdir(), 'neurocenter', 'error-outbox', 'api-gateway'),
+    deliverErrorEvents,
+    { logger: log },
+);
+void errorOutbox.start().catch(() => {
+    log.warn('Error outbox: не удалось запустить фоновую доставку в каталог.');
+});
+installCrashHandler({
+    service: 'api-gateway',
+    log,
+    reportError: (event) => errorOutbox.append([event]),
+    record: (level) => recordErrorEvent('api-gateway', level),
+});
+for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+        void errorOutbox.stop().catch(() => undefined);
+    });
+}
+
 /**
  * Точка входа api-gateway: HTTP (proxy /api) + socket.io real-time (/socket.io).
  *
@@ -28,9 +66,15 @@ import { CATCH_ALL_ROW } from './proxy/route-policy';
  * Инвалидации разделов и личные статусы MCP; состояние заданий сохраняется в PG.
  */
 async function bootstrap(): Promise<void> {
+    // AD-9: окружение читается только через config-модуль; fail-fast с агрегированным отчётом.
+    const config = loadGatewayConfig();
+    log.info('configuration', { report: formatConfigReport(config.report) });
+    // AD-OP-6 (OQ-2): fail-closed проверка владельца тома кэша MCP-host (production-only).
+    assertServiceVolumes('api-gateway', [process.env.NEUROCENTER_MCP_HOST_DIR || '/data/gateway/mcp-host']);
     const app = await NestFactory.create(AppModule, { bodyParser: false });
     app.enableShutdownHooks();
     app.use(ggufRequestTimeouts(app.getHttpServer()));
+    app.use(createRequestContextMiddleware());
     app.use(createObservability({ service: 'api-gateway' }).middleware);
     app.use(sourceUploadConnection);
     app.use(browserSecurity);
@@ -52,7 +96,7 @@ async function bootstrap(): Promise<void> {
         jsonParser(req, res, next);
     });
 
-    const port = process.env.PORT ? Number(process.env.PORT) : 4000;
+    const port = config.values.port;
 
     const io = new IoServer(app.getHttpServer(), {
         path: '/socket.io',
@@ -113,8 +157,8 @@ async function bootstrap(): Promise<void> {
         });
     });
 
-    await app.listen(port, process.env.BIND_HOST || '127.0.0.1');
-    console.log(`[api-gateway] listening on :${port}`);
+    await app.listen(port, config.values.bindHost);
+    log.info('listening', { port });
 }
 
 void bootstrap();

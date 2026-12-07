@@ -44,7 +44,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomUUID, createHash, createHmac } from 'node:crypto';
-import { writeFile, readFile, mkdir, rm } from 'node:fs/promises';
+import { writeFile, readFile, mkdir, rm, chmod } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import https from 'node:https';
 import { configureProduction, composeEnvironment } from '../production/configuration.mjs';
@@ -494,6 +494,11 @@ async function bringUpProductionStack() {
         'subjectAltName=DNS:panel.test,DNS:blitz.test,IP:127.0.0.1',
     ]);
     if (cert.status !== 0) throw new Error('Для тестового TLS нужен openssl');
+    // Compose file-secret = bind-mount host-файла (права хоста сохраняются в контейнере).
+    // Frontend non-root (user 1000, AD-OP-6) обязан читать tls_key — конвенция продукта
+    // для secret-файлов: 0444 (SECRET_FILE_MODE, configuration.mjs). openssl даёт 0600.
+    await chmod(path.join(directory, 'tls.key'), 0o444);
+    await chmod(path.join(directory, 'tls.crt'), 0o444);
     const config = await configureProduction(
         {
             panelUrl: 'https://panel.test',
@@ -507,7 +512,10 @@ async function bringUpProductionStack() {
         },
         path.join(directory, 'config'),
     );
-    live.directory = config.directory;
+    // live.directory = корень fixture-проекта: composeArgs читает <dir>/config/.env и
+    // секреты из <dir>/config/secrets — configureProduction же пишет прямо в destination
+    // (<dir>/config), поэтому корень = родитель config-каталога (D15: первый live-прогон 2026-11-25).
+    live.directory = path.dirname(config.directory);
     live.ca = await readFile(path.join(directory, 'tls.crt'));
     // AD-5: секрет хоста mcp-host (HMAC билетов) — fixture-генерация configuration.mjs;
     // driver использует его ТОЛЬКО для подделки валидно-подписанных негативных билетов.
@@ -644,10 +652,10 @@ test(
         });
         assert.ok([200, 202].includes(channel.status), 'канал jsonrpc: ' + JSON.stringify(channel.data));
         assert.ok(!channel.data?.error, 'канал без jsonrpc-error: ' + JSON.stringify(channel.data));
-        // T1_LOG_MASKED: после запроса m/:ticket в access-log (frontend → /dev/stdout) билета НЕТ, есть [REDACTED].
+        // T1_LOG_MASKED: после запроса m/:ticket в access-log (frontend → /dev/stdout) билета НЕТ, есть REDACTED (AD-O8).
         await new Promise((r) => setTimeout(r, 1500)); // nginx пишет асинхронно
         const accessLog = docker(live, ['logs', 'frontend']);
-        assert.ok(accessLog.includes('/api/mcp-host/m/[REDACTED]'), 'nginx access-log несёт маскированный путь');
+        assert.ok(accessLog.includes('/api/mcp-host/m/REDACTED'), 'nginx access-log несёт маскированный путь');
         assert.ok(!accessLog.includes(ticket), 'CRIT: сырой билет попал в nginx access-log');
         record('T1_MCPHOST_LIVE', true, { channelStatus: channel.status });
         record('T1_LOG_MASKED', true);
