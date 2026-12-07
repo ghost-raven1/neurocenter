@@ -295,6 +295,9 @@ const COVERAGE: Array<[string, { kind: "operations" | "security" | "allow"; note
     ["POST api/system-roles/:agentId/runs/:runId/cancel", { kind: "operations", note: "system-roles prepare/runs/cancel/apply/rollback пишут operations в system-role.operations" }],
     ["POST api/system-roles/:agentId/runs/:runId/apply", { kind: "operations", note: "system-roles prepare/runs/cancel/apply/rollback пишут operations в system-role.operations" }],
     ["POST api/system-roles/:agentId/runs/:runId/rollback", { kind: "operations", note: "system-roles prepare/runs/cancel/apply/rollback пишут operations в system-role.operations" }],
+    ["POST /api/project-templates", { kind: "security", note: "template.create (FR-102) пишет security_event в транзакции; main-admin (level 4)" }],
+    ["POST /api/project-templates/:id/versions", { kind: "security", note: "template.version (FR-102) — CAS expectedVersion, пишет security_event; main-admin" }],
+    ["POST /api/project-templates/:id/archive", { kind: "security", note: "template.archive (FR-102) — необратимо (AD-16), пишет security_event; main-admin" }],
 ];
 
 describe('FR-903/AD-O7 fail-test: аудит admin-мутаций без пропусков', () => {

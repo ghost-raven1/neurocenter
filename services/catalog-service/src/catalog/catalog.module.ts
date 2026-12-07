@@ -9,6 +9,8 @@ import { RuntimeLimitsService } from '../runtime-limits/runtime-limits.service';
 import { RuntimeLimitsController, InternalRuntimeLimitsController } from '../runtime-limits/runtime-limits.controller';
 import { GgufImportController } from '../models/gguf-import/gguf-import.controller';
 import { GgufImportService } from '../models/gguf-import/gguf-import.service';
+import { ProjectTemplateController } from '../project-template/project-template.controller';
+import { ProjectTemplateService } from '../project-template/project-template.service';
 import { ProjectTextKnowledge } from '../project-text/project-text.service';
 import { ProjectTextController, ProjectTextAuthorizationController } from '../project-text/project-text.controller';
 import { AgentToolsService } from '../agent-tools/agent-tools.service';
@@ -158,6 +160,7 @@ import { SkillAuditController } from '../publication/skill-audit.controller';
         RuntimeLimitsController,
         InternalRuntimeLimitsController,
         GgufImportController,
+        ProjectTemplateController,
         ProjectTextController,
         ProjectTextAuthorizationController,
         AgentToolsController,
@@ -233,6 +236,12 @@ import { SkillAuditController } from '../publication/skill-audit.controller';
         GgufRuntimeService,
         RuntimeLimitsService,
         GgufImportService,
+        {
+            provide: ProjectTemplateService,
+            inject: [ModelsService, AccessDb],
+            useFactory: (models: ModelsService, access: AccessDb) =>
+                new ProjectTemplateService(models.pool, (email) => access.claims(email)),
+        },
         ProjectTextKnowledge,
         AgentToolsService,
         PluginAutoUpdateService,

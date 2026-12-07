@@ -105,6 +105,8 @@ import { PROJECT_CHAT_SYSTEM_CALL_SCHEMA_SQL } from '../project-chat/project-cha
 import { PROJECT_CHAT_SYSTEM_CALL_SCHEMA_ASSERT_SQL } from '../project-chat/project-chat-system-call.schema-verification';
 import { BACKGROUND_AGENT_SCHEMA_SQL } from '../background-agent/background-agent.schema';
 import { BACKGROUND_AGENT_SCHEMA_ASSERT_SQL } from '../background-agent/background-agent.schema-verification';
+import { PROJECT_TEMPLATE_SCHEMA_ASSERT_SQL } from '../project-template/project-template.schema-verification';
+import { PROJECT_TEMPLATE_SCHEMA_SQL } from '../project-template/project-template.schema';
 import { ERROR_EVENTS_SCHEMA_SQL } from '../errors/error-events.schema';
 import { ERROR_EVENTS_SCHEMA_ASSERT_SQL } from '../errors/error-events.schema-verification';
 
@@ -366,5 +368,10 @@ export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
         version: 63,
         name: 'error-events-store',
         sql: ERROR_EVENTS_SCHEMA_SQL + '\n' + ERROR_EVENTS_SCHEMA_ASSERT_SQL,
+    },
+    {
+        version: 64,
+        name: 'project-template',
+        sql: PROJECT_TEMPLATE_SCHEMA_SQL + '\n' + PROJECT_TEMPLATE_SCHEMA_ASSERT_SQL,
     },
 ];
