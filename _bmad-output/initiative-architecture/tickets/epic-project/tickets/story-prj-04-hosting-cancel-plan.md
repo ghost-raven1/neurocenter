@@ -3,7 +3,7 @@ title: 'FR-602: hosting-модель — action cancel'
 type: 'feature'
 ticket: '4'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -88,17 +88,40 @@ context:
 - **Зачистка частичного GGUF:** prepare = blob→create (ollama). Если create прерван — частичная модель/бандл. Cancel зачищает (ollama API delete + локальные файлы). Idempotent (повторная зачистка = no-op).
 - **Стык с entry 3 (FR-601):** gguf-import state-machine (WAITING→…→ACCEPTED) — импорт; hosting (prepare/start) — запуск после импорта. Cancel = hosting-уровень (отменить prepare/start), не импорт-уровень.
 - **Стык с entry 16 (sweep):** cancel-кнопка в Operations-очереди — проверять в sweep (UI consistency, DESIGN.md rule 7).
+- **Критическая механика (найдено при реализации):** in-flight исполнитель ДЕРЖИТ advisory-лок, поэтому
+  cancel-сессия получает `pg_try_advisory_lock` = false и не проходит locked-ветку. Abort живого задания
+  исполняется в `!locked`-ветке: `this.active = { abort, work, jobId }` — cancel сравнивает `jobId` с latest
+  running job и шлёт `abort(new HostingCancelled())` только для СВОЕГО задания (чужой узел/stale job → busy,
+  без abort). Locked-ветка cancel оставлена защитной (после interruptStale running-джобы отсутствуют).
+- **Доступ:** маршрут `POST /api/models/:id/hosting` уже `requireMain` — cancel не расширяет поверхность
+  (только действующий главный админ; journal-кнопка дополнительно требует owner операции).
+- **Сигнатуры исполнителей:** `gguf.prepare(model, actor, progress, signal, allowCreate)` — 5 арг.;
+  `bundles.prepare(model, progress, signal)` — 3 арг. (без actor).
+- **Bundle-файлы:** cancel bundle-start не зачищает hydrate-файлы на диске (не трекаются; gap общий с
+  recovery) — receipt `cancelled` без cleanupPartial (вызывается только для fileImport/GGUF).
 
 ## Verification
 
 ```bash
 export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
-cd services/catalog-service && npm test -- hosting gguf-runtime
+cd services/catalog-service && npx vitest run src/models/tests/hosting-cancel.test.ts src/models/gguf-runtime/tests/gguf-runtime-cleanup.test.ts src/operations/tests/operation-actions-model-hosting.test.ts
+cd services/catalog-service && npx vitest run          # 531/531 (61 файл; base main 507 + 24 новых)
+cd frontend && npx vitest run                          # 468/468 (67 файлов; base main 463 + 5 новых)
+npm run typecheck  # catalog + frontend — 0 ошибок; prettier — чист
 ```
-Ожидаемо: cancel-тесты зелёные (in-flight prepare/start → лок снят/зачистка/receipt; повторный no-op; завершённый no-op); recovery/start/stop/check без деградации; корневой сьют без деградации.
+Факт (2026-12-07): hosting-cancel 10/10, gguf-runtime-cleanup 7/7, operation-actions-model-hosting 7/7,
+ModelHostingCancel 5/5; полный каталог-сьют 531/531; фронт-сьют 468/468; typecheck 0; prettier чист.
 
-## Open Questions
+## Open Questions (resolved)
 
-1. **Cancel prepare на стадии blob-download vs create?** Рекомендация: cancel работает на любом in-flight этапе (снимает лок + зачищает частичное на текущей стадии). Обоснование: оператор не должен знать внутреннюю стадию.
-2. **Зачистка через ollama API или файлы?** Рекомендация: оба (ollama API delete модели + локальные файлы бандла), idempotent. Обоснование: частичный артефакт может быть и в ollama, и на диске.
-3. **Cancel в UI — отдельная кнопка или в Operations-очереди?** Рекомендация: в Operations-очереди (CAS requestKey+expectedDigest, DESIGN.md rule 7 — долгая мутация → Операции). Обоснование: единый паттерн долгих операций.
+1. **Cancel prepare на стадии blob-download vs create?** RESOLVED: cancel работает на любом in-flight этапе —
+   исполнитель получает `HostingCancelled` через AbortController на любой стадии; `cleanupPartial` идемпотентна
+   на любой стадии intent (RESERVED/CREATE_SENT; CREATED не трогается).
+2. **Зачистка через ollama API или файлы?** RESOLVED: Ollama-модель через новый `transport.delete`
+   (POST /api/delete; 200 и 404 = успех/idempotent, иначе throw) + DELETE intent-строки (транзакция с authorize).
+   Сбой зачистки → receipt `failed` (состояние неподтверждено), НЕ `cancelled`. Локальные hydrate-файлы бандла
+   (model-bundle-runtime) не трекаются после abort — gap общий с recovery, out of scope (Design Notes).
+3. **Cancel в UI — отдельная кнопка или в Operations-очереди?** RESOLVED: ОБА. (a) Operations-журнал:
+   executor `model-hosting` получил cancel (snapshot: owner + действующий главный админ + running + локальный
+   runtime; dispatch → `hosting.control(cancel)`, результат CANCELLED/RUNNING по job-state). (b) Карточка модели:
+   кнопка «Отменить операцию» в in-flight состоянии (full + compact), гейт canManage (= isMain).
