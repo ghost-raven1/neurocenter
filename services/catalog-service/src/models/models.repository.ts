@@ -355,9 +355,7 @@ export class ModelsRepository {
                 )
             ).rows[0];
             if (headStatus?.status === 'retired') {
-                throw new ConflictException(
-                    'Текущая версия модели отозвана и не назначается в проекты.',
-                );
+                throw new ConflictException('Текущая версия модели отозвана и не назначается в проекты.');
             }
             const result = await client.query<IAssignmentRow>(
                 `INSERT INTO project_models(project_id,model_id,added_by) VALUES($1,$2,$3)
@@ -390,6 +388,25 @@ export class ModelsRepository {
                 throw new ConflictException(
                     'Модель используется текущим индексом проекта. Сначала выберите другую модель или отключите эмбеддинги в настройках проекта.',
                 );
+            // FR-604: in-use guard — живые ссылки (проектный чат / активная сессия) блокируют unassign (fail-closed).
+            const room = await client.query('SELECT 1 FROM project_chat_rooms WHERE project_id=$1 AND model_id=$2', [
+                projectId,
+                modelId,
+            ]);
+            if (room.rows.length)
+                throw new ConflictException(
+                    'Модель используется в проектном чате. Сначала переключите проектный чат на другую модель.',
+                );
+            const activeChat = await client.query(
+                `SELECT 1 FROM model_chat_conversations c
+                 WHERE c.project_id=$1 AND c.model_id=$2
+                   AND EXISTS (SELECT 1 FROM model_chat_turns t WHERE t.conversation_id=c.id AND t.status='pending')`,
+                [projectId, modelId],
+            );
+            if (activeChat.rows.length)
+                throw new ConflictException(
+                    'На модели идёт активная сессия (незавершённый ход). Дождитесь завершения хода и повторите снятие назначения.',
+                );
             const result = await client.query<IAssignmentRow>(
                 'DELETE FROM project_models WHERE project_id=$1 AND model_id=$2 RETURNING *',
                 [projectId, modelId],
@@ -417,9 +434,7 @@ export class ModelsRepository {
             if (!Number.isSafeInteger(revision) || revision < 1) {
                 throw new NotFoundException('Ревизия модели не найдена.');
             }
-            await client.query("SELECT pg_advisory_xact_lock(hashtextextended('asset-management:model:'||$1,0))", [
-                id,
-            ]);
+            await client.query("SELECT pg_advisory_xact_lock(hashtextextended('asset-management:model:'||$1,0))", [id]);
             const card = await client.query('SELECT id,name FROM model_catalog WHERE id=$1 FOR UPDATE', [id]);
             if (!card.rows.length) {
                 throw new NotFoundException('Модель отсутствует в каталоге.');
@@ -432,9 +447,11 @@ export class ModelsRepository {
                 throw new NotFoundException('Ревизия модели не найдена.');
             }
             if (found.rows[0].status === 'retired') {
-                throw new ConflictException('Ревизия модели уже отозвана. Отзыв необратим: ревизия остаётся в истории.');
+                throw new ConflictException(
+                    'Ревизия модели уже отозвана. Отзыв необратим: ревизия остаётся в истории.',
+                );
             }
-            await client.query('UPDATE model_catalog_versions SET status=\'retired\' WHERE model_id=$1 AND revision=$2', [
+            await client.query("UPDATE model_catalog_versions SET status='retired' WHERE model_id=$1 AND revision=$2", [
                 id,
                 revision,
             ]);
