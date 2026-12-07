@@ -3,7 +3,7 @@ title: 'FR-604: in-use guard снятия назначения — живой ч
 type: 'feature'
 ticket: '2'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -98,7 +98,28 @@ cd services/catalog-service && npm test -- models.repository unassign project-ch
 ```
 Ожидаемо: unassign-тесты зелёные (проектный чат/активная сессия/embedding-pin → Conflict; свободная → успех; завершённый не блокирует); assign/archive без деградации; корневой сьют без деградации.
 
-## Open Questions
+## Implementation (2026-12-07, branch nc-epic-prj-t2-inguard, code c53cc936)
+
+- `models.repository.ts` `unassign` — после существующего embedding-pin guard добавлены 2 проверки в той же транзакции (advisory lock по модели + project FOR UPDATE):
+  1. `project_chat_rooms WHERE project_id AND model_id` — room с этой моделью → ConflictException (actionable: переключить чат);
+  2. `model_chat_conversations c WHERE c.project_id AND c.model_id AND EXISTS(pending turn)` — активная сессия → ConflictException (actionable: дождаться хода).
+- Fail-closed: любая живая ссылка → ConflictException ДО DELETE (DELETE не выполняется).
+- Assign (:334) и archive requireUnassigned (:330) не тронуты; idempotency сохранена (unassign несуществующего → false).
+
+## Verification Results (2026-12-07)
+
+- `npm test -- model-unassign-in-use-guard`: 8/8 (edges 1–7 + «чужая модель в room не блокирует»).
+- Full catalog-service suite: 515/515 (59 files) — без деградации.
+- typecheck: 0 ошибок; prettier: чистые.
+
+## Open Questions — resolved (2026-12-07)
+
+1. **«Активная» model_chat/агентская сессия** — RESOLVED: active = незавершённый ход `model_chat_turns.status='pending'` (схема: status IN ('pending','done','failed','cancelled'), pending ⇒ lease_until NOT NULL). Завершённая сессия (done/failed/cancelled) не блокирует (edge 6).
+2. **project_chat_rooms.model_id — room-level** — RESOLVED: guard на room.model_id (актуальное назначение room'а; room не удаляется = живая ссылка). Агент-модели не хранятся отдельно от room.model_id для проектного чата — room-level check покрывает.
+3. **Сообщение** — RESOLVED: per-причина, actionable (NFR-3): embedding-pin («индексом проекта…»), проектный чат («переключите проектный чат на другую модель»), активная сессия («дождитесь завершения хода и повторите снятие»).
+
+## Open Questions (archive)
+
 
 1. **Как определить «активную» model_chat/агентскую сессию?** Рекомендация: active = есть незавершённый turn/lease (model_chat_turns status pending/running) ИЛИ room с model_id. Dev-уточнить по model_chat-схеме (статусы/lease_until). Обоснование: завершённая сессия не должна блокировать.
 2. **project_chat_rooms.model_id — room-level; а если в room несколько моделей (агенты)?** Рекомендация: guard на room.model_id (основная модель room'а). Агент-модели — отдельная in-use-ссылка (agent-сессии). Dev-уточнить, хранятся ли агент-модели отдельно от room.model_id.
