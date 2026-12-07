@@ -1,5 +1,5 @@
 # Сторис эпика epic-harness. Порядок таблиц = порядок сборки.
-# next_id = 9
+# next_id = 11
 
 [[entry]]
 id = 1
@@ -94,6 +94,17 @@ type = "story"
 title = "Контракт манифеста: monitoringImages не дропается (buildReleaseManifest + captureActuals)"
 description = "Оффлайн-сьют release-candidate-e2e: F3 и F6 стабильно красные. Корень: `buildReleaseManifest` (scripts/production/release-manifest.mjs) принимает `{commit, release, images, postgresImage, nodeExporterImage, supply, migrations}` и НЕ принимает/не возвращает `monitoringImages`, а `captureActuals` его тоже не вычисляет. Поэтому `syntheticManifest` (тест-хелпер в release-candidate-e2e.test.mjs) даёт `manifest.monitoringImages === undefined`: F3 `monitoringDrift.monitoringImages.prometheus = ...` → Cannot set properties of undefined; F6 `report.digests.monitoringImages` → undefined → validateE2eReport fail «digests.monitoringImages.prometheus отсутствует». Live-путь runLive читает operator-манифест с диска (validateReleaseManifest), не через buildReleaseManifest — поэтому реальный GO-прогон не ломается. Фикс: провести monitoringImages через fetch/инспекцию prometheus+alertmanager образов в captureActuals и через buildReleaseManifest (опционально расширить verifyReleaseManifest), чтобы F3/F6 оффлайн-гейт был зелёным."
 verify = "Сьютест release-candidate-e2e: F3 и F6 зелёные; manifest.monitoringImages присутствует после buildReleaseManifest; validateE2eReport на собранном манифесте проходит."
+covers = ["R1"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Part #8 (3): изоляция dev-контейнерной боли DNS/CA/registry (known-good defaults в сборке)"
+description = "Часть (3) сторик #8, выделена отдельной сторис по решению оператора. Что ломает: docker-сборки зависают (нет IPv6 default-route, DNS отзывает IPv6 Cloudflare, Happy-Eyeballs таймаут), CA-несоответствие между хостом и container-MITM-слоями, E401 npm-реестра без NPM_REGISTRY_AUTH_B64, IO-соревнование build-контекста (1.07GB из того же worktree). Фикс: known-good defaults, запечённые в сборку (ipv4first, host-CA-бандл ca-dev-bundle.pem, registry-env), чтобы dev-сборка была детерминированной; модель --host-variant A|B из REL-01 задокументирована как канонический ответ. План: docs/system-improvements-plan-2026-12-04.md, Tier 3, item 10 (Effort L)."
+verify = "Dev-сборка с чистого worktree детерминирована без хост-воркараундов: нет IPv6/DNS-зависания (ipv4first запечён), нет CA-несоответствия (ca-dev-bundle.pem), нет E401 (registry-env), build-контекст не раздут (без 1.07GB из worktree); --host-variant A|B задокументирован как каноническая модель (runbook); tooling-гейт — без регрессий."
 covers = ["R1"]
 after = []
 hitl = false
