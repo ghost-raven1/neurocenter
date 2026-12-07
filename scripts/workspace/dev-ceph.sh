@@ -10,7 +10,7 @@ fail() { printf 'Local Ceph: %s\n' "$1" >&2; exit 1; }
 
 if [[ ${1:-} == --health ]]; then
     exec python3 - "$ROOT" <<'PY'
-import json, os, pathlib, sys, urllib.error, urllib.request
+import json, os, pathlib, subprocess, sys, urllib.error, urllib.request
 try:
     root = pathlib.Path(sys.argv[1])
     ready = json.loads((root / 'ready.json').read_text())
@@ -20,6 +20,10 @@ try:
         os.kill(item['pid'], 0)
         args = pathlib.Path('/proc/%d/cmdline' % item['pid']).read_bytes()
         assert item['name'].encode() in args and str(root).encode() in args
+    pools = subprocess.run(
+        ['ceph', '-c', str(root / 'ceph.conf'), '-n', 'client.admin', '-k', str(root / 'admin.keyring'), 'osd', 'pool', 'ls'],
+        capture_output=True, timeout=3, check=True).stdout.decode().split()
+    assert {'default.rgw.buckets.data', 'default.rgw.buckets.index'} <= set(pools)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         response = opener.open('http://127.0.0.1:9000/', timeout=2)
@@ -288,6 +292,17 @@ osd_liveness_gate() {
     done
 }
 osd_liveness_gate
+# RGW bucket data pools. Modern RGW auto-creates them on the first bucket, but
+# provisioning at bootstrap keeps the S3 data path verifiable by --health
+# without an S3 write (2026-12-07 story 4.10: the pools were never created,
+# so chat files were never stored).
+for pool in default.rgw.buckets.data default.rgw.buckets.index; do
+    if ! admin osd pool ls | grep -qx "$pool"; then
+        admin osd pool create "$pool" 8 8 >/dev/null || fail "RGW bucket pool $pool creation failed"
+        admin osd pool application enable "$pool" rgw >/dev/null || fail "RGW bucket pool $pool application enable failed"
+    fi
+    admin osd pool ls | grep -qx "$pool" || fail "RGW bucket pool $pool missing after provisioning"
+done
 auth_key client.rgw.dev "$ROOT/rgw/keyring" mon 'allow rw' osd 'allow rwx'
 
 # radosgw-admin has no S3 secret-file option. Only this short-lived child sees argv keys.

@@ -20,7 +20,7 @@ const value=name=>argv[argv.indexOf(name)+1];
 const key=file=>{const data=JSON.parse(fs.readFileSync(file,'utf8'));if(data.entity!==(argv.includes('-n')?value('-n'):'client.admin'))process.exit(96);return data.key;};
 const write=(file,data)=>fs.writeFileSync(file,data,{mode:0o600});
 const stateFile=path.join(base,'cluster.json');
-const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{auth:{},user:null};
+const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{auth:{},user:null,pools:[]};if(!Array.isArray(state.pools))state.pools=[];
 const save=()=>write(stateFile,JSON.stringify(state));
 event({args:argv.map(a=>a.startsWith('--secret-key=')?'--secret-key=<redacted>':a.startsWith('--access-key=')?'--access-key=<redacted>':a)});
 if(tool==='ceph-authtool'){
@@ -55,6 +55,12 @@ else if((tool==='ceph-mon'||tool==='ceph-osd')&&argv.includes('--mkfs')){
  }else if(args[0]==='osd'&&args[1]==='new'){
   const registration=JSON.parse(fs.readFileSync(value('-i')));assertSecret(registration.cephx_secret);process.stdout.write('0\\n');
  }else if(args[0]==='osd'&&args[1]==='stat')process.stdout.write('{"num_up_osds":1,"num_in_osds":1}');
+ else if(args[0]==='osd'&&args[1]==='pool'){
+  if(args[2]==='ls'){if(mode==='pool-ls-error')process.exit(13);process.stdout.write(state.pools.join('\\n')+'\\n');}
+  else if(args[2]==='create'){if(mode==='pool-create-fail')process.exit(14);if(!state.pools.includes(args[3]))state.pools.push(args[3]);save();}
+  else if(args[2]==='application'){if(mode==='pool-apply-fail')process.exit(15);}
+  else process.exit(92);
+ }
  else if(!(args[0]==='osd'&&args[1]==='crush'))process.exit(92);
 }else if(tool==='radosgw-admin'){
  if(argv.includes('info')){if(mode==='user-info-error')process.exit(13);if(mode==='user-info-paused'){event({action:'user-info-paused'});while(!fs.existsSync(path.join(base,'release-user-info')))await new Promise(resolve=>setTimeout(resolve,20));}if(!state.user||mode.startsWith('metadata-'))process.exit(22);process.stdout.write(JSON.stringify(state.user));}
@@ -264,6 +270,10 @@ test('First boot formats exactly one MON and one regular 4GiB sparse OSD, enable
         process = await ready(f);
     assert.equal(await f.health(), 0);
     assert.deepEqual(
+        (await f.events()).filter(isPoolCreate).map((e) => e.args[9]),
+        ['default.rgw.buckets.data', 'default.rgw.buckets.index'],
+    );
+    assert.deepEqual(
         formatted(await f.events()).map((e) => e.tool),
         ['ceph-mon', 'ceph-osd'],
     );
@@ -291,6 +301,7 @@ test('Restart reuses every cluster and S3 identity without mkfs, secret regenera
     assert.deepEqual(await identity(f), before);
     const after = await f.events();
     assert.equal(formatted(after).length, 2);
+    assert.equal(after.filter(isPoolCreate).length, 2);
     assert.equal(after.filter((e) => e.tool === 'radosgw-admin' && e.args?.includes('create')).length, 1);
     assert.equal(
         after.filter((e) => e.tool === 'ceph-authtool' && e.args?.includes('--gen-key')).length,
@@ -467,6 +478,34 @@ test('A missing block in a completed OSD fails closed instead of formatting a re
     assert.equal(await exists(path.join(f.root, 'osd/block')), false);
     assert.equal(formatted(await f.events()).length, 2);
 });
+const isPoolCreate = (event) =>
+    event.tool === 'ceph' && event.args?.[6] === 'osd' && event.args?.[7] === 'pool' && event.args?.[8] === 'create';
+
+test('A failed bucket pool create fails closed and the next boot completes provisioning', async (t) => {
+    const f = await fixture(t);
+    await failed(f.run({ FAKE_CEPH_FAULT: 'pool-create-fail' }));
+    await stop(await ready(f));
+    assert.deepEqual(
+        (await f.events()).filter(isPoolCreate).map((e) => e.args[9]),
+        ['default.rgw.buckets.data', 'default.rgw.buckets.data', 'default.rgw.buckets.index'],
+    );
+});
+
+test('The health gate fails while the RGW bucket pools are missing and recovers when they return', async (t) => {
+    const f = await fixture(t),
+        process = await ready(f);
+    assert.equal(await f.health(), 0);
+    const stateFile = path.join(f.directory, 'cluster.json');
+    const state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+    state.pools = [];
+    await fs.writeFile(stateFile, JSON.stringify(state));
+    assert.equal(await f.health(), 1);
+    state.pools = ['default.rgw.buckets.data', 'default.rgw.buckets.index'];
+    await fs.writeFile(stateFile, JSON.stringify(state));
+    assert.equal(await f.health(), 0);
+    await stop(process);
+});
+
 test('A linked existing OSD keyring is refused before following or overwriting the foreign file', async (t) => {
     const f = await fixture(t);
     await stop(await ready(f));
