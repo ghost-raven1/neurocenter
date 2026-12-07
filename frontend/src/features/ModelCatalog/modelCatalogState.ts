@@ -1,10 +1,21 @@
 import type { ICatalogModel, IModelCatalog, IModelHosting } from './interfaces';
 
-export const modelCapabilityLabels: Record<ICatalogModel['capability'], string> = {
+/** Известные назначения — справочник для чипов и подсказок (FR-608);
+ *  множество открыто: карточка принимает любой валидный slug. */
+export const modelCapabilityLabels: Record<string, string> = {
     embedding: 'Эмбеддинги',
     vision: 'Изображения',
     chat: 'Чат',
+    multimodal: 'Мультимодальные',
+    rerank: 'Реранкинг',
 };
+const capabilitySlug = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+export const isCapabilitySlug = (value: unknown): value is string =>
+    typeof value === 'string' && capabilitySlug.test(value);
+/** Чип карточки: известное назначение — русское имя, произвольный slug — как есть. */
+export function modelCapabilityLabel(capability: string): string {
+    return modelCapabilityLabels[capability] ?? capability;
+}
 
 /** Только API-подключение имеет серверный адрес и отдельный ключ. */
 export function modelUsesApiConnection(model: ICatalogModel): boolean {
@@ -45,7 +56,7 @@ export function requireModelCatalog(value: IModelCatalog): IModelCatalog {
                 typeof model.name !== 'string' ||
                 typeof model.description !== 'string' ||
                 typeof model.model !== 'string' ||
-                !Object.prototype.hasOwnProperty.call(modelCapabilityLabels, model.capability),
+                !isCapabilitySlug(model.capability),
         ) ||
         new Set(value.items.map((model) => model.id)).size !== value.items.length
     ) {
@@ -61,7 +72,7 @@ export function filterCatalogModels(catalog: IModelCatalog, query: string, assig
         (model) =>
             (!assignedOnly || assigned.has(model.id)) &&
             (!search ||
-                `${model.name} ${model.description} ${model.model} ${modelCapabilityLabels[model.capability]}`
+                `${model.name} ${model.description} ${model.model} ${modelCapabilityLabel(model.capability)}`
                     .toLocaleLowerCase('ru')
                     .includes(search)),
     );

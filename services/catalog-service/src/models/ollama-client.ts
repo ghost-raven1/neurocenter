@@ -1,12 +1,37 @@
 import { estimateModelTokens } from '../model-token-quotas/quota-estimate';
 import { requireFeaturesEnabled } from '../features/require-feature-enabled';
 import { visionFixture } from '../../../shared/vision-fixture.cjs';
-import type { IModel, IModelVerification } from './model.interfaces';
+import type { IModel, IModelVerification, TModelCapability } from './model.interfaces';
 import { localModelAlias } from './local-model-alias';
 import { withModelUsage } from '../model-usage/model-usage.context';
 import type { IModelUsageRecorder } from '../model-usage/model-usage.interfaces';
 import type { ModelApiAdmission } from '../model-api-admission/model-api-admission';
 import { markModelProviderUnavailable } from './model-provider-availability';
+
+/** Содержательная проба назначения (FR-608): embed — embed-вызов с проверкой
+ *  векторов; vision/multimodal — chat с картинкой; остальные (chat, rerank,
+ *  произвольные slug) — реальный chat-turn. Ollama не имеет отдельных
+ *  endpoint'ов для экзотических назначений, поэтому проба доказывает живость
+ *  инференса, а не само назначение (оно остаётся декларацией, R9). */
+export function capabilityProbe(capability: TModelCapability): 'embed' | 'chat' | 'chat-vision' {
+    if (capability === 'embedding') return 'embed';
+    if (capability === 'vision' || capability === 'multimodal') return 'chat-vision';
+    return 'chat';
+}
+/** Контрапункт назначения в metadata /api/show Ollama; для произвольных
+ *  slug (открытое множество, FR-608) — null: metadata-проверка не применяется. */
+export function ollamaMetadataCapability(capability: TModelCapability): string | null {
+    switch (capability) {
+        case 'chat':
+            return 'completion';
+        case 'vision':
+            return 'vision';
+        case 'embedding':
+            return 'embedding';
+        default:
+            return null;
+    }
+}
 
 export interface IModelProgress {
     stage: string;
@@ -146,11 +171,15 @@ export class OllamaClient {
         if (typeof installed.digest !== 'string' || !/^[a-f0-9]{64}$/.test(installed.digest))
             throw new Error('Runtime не подтвердил SHA установленной модели.');
         const metadata = await this.request('/api/show', { model: model.model }, signal, 30000);
-        const required = model.capability === 'chat' ? 'completion' : model.capability;
-        if (!Array.isArray(metadata.capabilities) || !metadata.capabilities.includes(required))
-            throw new Error('Возможности модели не соответствуют карточке каталога.');
-        const dimension = model.capability === 'embedding' ? await this.probeEmbedding(model, signal) : null;
-        if (model.capability !== 'embedding') await this.probeChat(model, signal);
+        const ollamaCapability = ollamaMetadataCapability(model.capability);
+        if (
+            ollamaCapability !== null &&
+            (!Array.isArray(metadata.capabilities) || !metadata.capabilities.includes(ollamaCapability))
+        )
+            throw new Error('Возможности модели не соответствуют карточке каталога: ' + model.capability + '.');
+        const probe = capabilityProbe(model.capability);
+        const dimension = probe === 'embed' ? await this.probeEmbedding(model, signal) : null;
+        if (probe !== 'embed') await this.probeChat(model, signal, probe === 'chat-vision');
         const after = this.entry(await this.request('/api/tags', undefined, signal), model);
         if (!after || after.digest !== installed.digest)
             throw new Error('SHA модели изменился во время проверки. Повторите проверку без замены сохранённых весов.');
@@ -283,8 +312,7 @@ export class OllamaClient {
         return dimension;
     }
 
-    private async probeChat(model: IModel, signal?: AbortSignal) {
-        const vision = model.capability === 'vision';
+    private async probeChat(model: IModel, signal: AbortSignal | undefined, vision: boolean) {
         const content = vision
             ? 'Read the digits at the top and the color of the square at the bottom. Return only JSON with string fields number and color. Use an English lowercase color name.'
             : 'Reply with the word OK.';

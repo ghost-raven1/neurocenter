@@ -169,6 +169,7 @@ export class ModelsRepository {
             this.assertRevision(current, body.expectedRevision);
             const name = body.name ?? current.name;
             const description = body.description ?? current.description;
+            const capabilityChanged = body.capability !== undefined && body.capability !== current.capability;
             const technical =
                 body.model !== undefined || body.modelVersion !== undefined || body.dimension !== undefined;
             if (technical && current.runtime === 'ollama')
@@ -189,7 +190,7 @@ export class ModelsRepository {
                 (next.model !== current.model ||
                     next.modelVersion !== current.modelVersion ||
                     next.dimension !== current.dimension);
-            if (name === current.name && description === current.description && !identityChanged) {
+            if (name === current.name && description === current.description && !identityChanged && !capabilityChanged) {
                 return current;
             }
             await this.lockName(client, name);
@@ -205,6 +206,7 @@ export class ModelsRepository {
                           verificationSha256: null,
                       }
                     : {}),
+                ...(capabilityChanged ? { capability: body.capability } : {}),
             };
             const revision = await nextModelRevision(client, id, current.revision);
             const updated = await client.query<IModelRow>(

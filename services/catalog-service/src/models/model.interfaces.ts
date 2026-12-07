@@ -1,4 +1,15 @@
-export type TModelCapability = 'embedding' | 'vision' | 'chat';
+declare const capabilityBrand: unique symbol;
+/** Открытое множество назначений модели (FR-608): любой валидный slug.
+ *  Известные значения — справочные (KNOWN_CAPABILITIES), не whitelist. */
+export type TModelCapability = string & { readonly [capabilityBrand]: true };
+const capability = (value: string): TModelCapability => value as TModelCapability;
+export const isCapabilitySlug = (value: unknown): value is TModelCapability =>
+    typeof value === 'string' && value.length <= 32 && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(value);
+/** Справочный набор для UI-подсказок и иконок; валидация его не ограничивает (FR-608). */
+export const KNOWN_CAPABILITIES: readonly TModelCapability[] = ['chat', 'embedding', 'vision', 'multimodal', 'rerank'].map(
+    capability,
+);
+export const EMBEDDING_CAPABILITY: TModelCapability = capability('embedding');
 export type TModelRuntime = 'ollama' | 'remote-openai' | 'remote-ollama' | 'device-codex';
 
 /** Карточка модели хранит имя в реестре, но не даёт задавать адрес серверного runtime. */
@@ -57,6 +68,8 @@ export interface IModelUpdate {
     model?: string;
     modelVersion?: string;
     dimension?: number | null;
+    /** Смена назначения = новая ревизия карточки + security_event (R9, FR-608). */
+    capability?: TModelCapability;
 }
 /** Метаданные получены только после проверки runtime и повторной сверки digest. */
 export interface IModelVerification {

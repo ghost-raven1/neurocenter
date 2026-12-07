@@ -3,7 +3,8 @@ export interface ICatalogModel {
     id: string;
     name: string;
     description: string;
-    capability: 'embedding' | 'vision' | 'chat';
+    /** Открытое множество назначений (FR-608): любой валидный slug. */
+    capability: string;
     runtime: 'ollama' | 'remote-openai' | 'remote-ollama' | 'device-codex';
     model: string;
     manifestSha256: string | null;

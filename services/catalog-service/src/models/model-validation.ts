@@ -6,8 +6,8 @@ import type {
     TModelCapability,
     TModelRuntime,
 } from './model.interfaces';
+import { isCapabilitySlug } from './model.interfaces';
 
-const capabilities: readonly TModelCapability[] = ['embedding', 'vision', 'chat'];
 const modelName = /^(?:[a-z0-9_-]+\/)?[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$/i;
 
 function record(value: unknown): Record<string, unknown> {
@@ -52,11 +52,14 @@ export function validateModelCreate(value: unknown): IValidatedModelCreate {
     if (!['ollama', 'remote-openai', 'remote-ollama', 'device-codex'].includes(String(runtime))) {
         throw new BadRequestException('Выберите управляемый Ollama или поддерживаемое подключение модели.');
     }
-    if (!capabilities.includes(body.capability as TModelCapability)) {
-        throw new BadRequestException('Выберите назначение модели: embedding, vision или chat.');
+    if (!isCapabilitySlug(body.capability)) {
+        throw new BadRequestException(
+            'Назначение модели — slug: строчные латинские буквы, цифры и дефис, до 32 символов, начинается с буквы (например, chat, embedding, rerank).',
+        );
     }
-    if (runtime === 'device-codex' && body.capability === 'embedding')
-        throw new BadRequestException('Codex на компьютере поддерживает чат и изображения; embedding недоступен.');
+    const capability = body.capability;
+    if (runtime === 'device-codex' && capability !== 'chat' && capability !== 'vision')
+        throw new BadRequestException('Codex на компьютере поддерживает чат и изображения; другие назначения недоступны.');
     if (
         typeof body.model !== 'string' ||
         body.model.length > 200 ||
@@ -100,7 +103,7 @@ export function validateModelCreate(value: unknown): IValidatedModelCreate {
     return {
         name: name(body.name),
         description: description(body.description ?? ''),
-        capability: body.capability as TModelCapability,
+        capability,
         model: body.model,
         dimension,
         runtime: runtime as TModelRuntime,
@@ -157,7 +160,7 @@ export function validateModelDescriptor(value: unknown): TModelDescriptor {
 /** Техническое изменение удалённого API проходит повторную проверку и создаёт новый immutable pin. */
 export function validateModelUpdate(value: unknown): IModelUpdate {
     const body = record(value);
-    fields(body, ['expectedRevision', 'name', 'description', 'model', 'modelVersion', 'dimension']);
+    fields(body, ['expectedRevision', 'name', 'description', 'model', 'modelVersion', 'dimension', 'capability']);
     if (body.model !== undefined && (typeof body.model !== 'string' || !body.model.trim()))
         throw new BadRequestException('Укажите идентификатор модели API.');
     if (body.modelVersion !== undefined && (typeof body.modelVersion !== 'string' || !body.modelVersion.trim()))
@@ -168,6 +171,15 @@ export function validateModelUpdate(value: unknown): IModelUpdate {
         (!Number.isSafeInteger(body.dimension) || Number(body.dimension) < 1 || Number(body.dimension) > 16384)
     )
         throw new BadRequestException('Размерность: целое число от 1 до 16384.');
+    let capability: TModelCapability | undefined;
+    if (body.capability !== undefined) {
+        if (!isCapabilitySlug(body.capability)) {
+            throw new BadRequestException(
+                'Назначение модели — slug: строчные латинские буквы, цифры и дефис, до 32 символов, начинается с буквы (например, chat, embedding, rerank).',
+            );
+        }
+        capability = body.capability;
+    }
     return {
         expectedRevision: expectedModelRevision(body.expectedRevision),
         ...(body.name !== undefined ? { name: name(body.name) } : {}),
@@ -175,6 +187,7 @@ export function validateModelUpdate(value: unknown): IModelUpdate {
         ...(body.model !== undefined ? { model: String(body.model) } : {}),
         ...(body.modelVersion !== undefined ? { modelVersion: String(body.modelVersion) } : {}),
         ...(body.dimension === undefined ? {} : { dimension: body.dimension as number | null }),
+        ...(capability === undefined ? {} : { capability }),
     };
 }
 

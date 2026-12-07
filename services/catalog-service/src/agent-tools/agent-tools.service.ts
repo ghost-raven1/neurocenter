@@ -17,6 +17,7 @@ import { modelInferenceBody } from '../models/inference.controller';
 import { automaticModelOptions } from '../models/model-runtime-options';
 import { withModelUsage } from '../model-usage/model-usage.context';
 import { projectEmbeddingPin, assertProjectEmbeddingModel } from '../models/project-embedding.validation';
+import { EMBEDDING_CAPABILITY } from '../models/model.interfaces';
 import { ModelChatProjectContext } from '../model-chat/chat-project-context';
 import type { IPreparedProjectContext, IChatProjectSource } from '../model-chat/chat-project-context.interfaces';
 import { ChatSearchService } from '../chat-search/chat-search.service';
@@ -138,7 +139,7 @@ export class AgentToolsService implements OnModuleDestroy {
             const list = await this.models.list(req, projectId),
                 assigned = new Set(list.assignedModelIds);
             for (const card of list.items) {
-                if (!assigned.has(card.id) || card.archivedAt || card.capability !== 'embedding') continue;
+                if (!assigned.has(card.id) || card.archivedAt || card.capability !== EMBEDDING_CAPABILITY) continue;
                 try {
                     const model = await this.models.getUsable(card.id, req, projectId);
                     assertProjectEmbeddingModel(model, model.dimension ?? 0);

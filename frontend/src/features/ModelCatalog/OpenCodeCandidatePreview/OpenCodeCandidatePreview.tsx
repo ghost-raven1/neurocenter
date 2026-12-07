@@ -1,5 +1,6 @@
 import { Tag, Typography } from 'antd';
 import { isRemoteApiUrl } from '../remoteModelForm';
+import { modelCapabilityLabel } from '../modelCatalogState';
 import type { IOpenCodeCandidatePreviewProps } from './interfaces';
 
 /** Preview public metadata before importing the selected provider/model; credentials remain on the computer. */
@@ -19,7 +20,7 @@ export function OpenCodeCandidatePreview({
             {candidate.baseUrl && isRemoteApiUrl(candidate.baseUrl) && (
                 <Typography.Paragraph>Адрес API: {candidate.baseUrl}</Typography.Paragraph>
             )}
-            <Tag>{candidate.capability === 'vision' ? 'Изображения' : 'Чат'}</Tag>
+            <Tag>{modelCapabilityLabel(candidate.capability)}</Tag>
             {candidate.options && Object.keys(candidate.options).length > 0 && (
                 <div>
                     <Typography.Text type="secondary">

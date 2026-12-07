@@ -33,7 +33,7 @@ export interface IGgufImportReceipt extends IGgufImportIntent {
 export interface IGgufImportAccept {
     name: string;
     description?: string;
-    capability: 'chat' | 'embedding';
+    capability: string;
     model?: string;
 }
 import type { IGgufImportPolicy } from './gguf-import-policy.cjs';

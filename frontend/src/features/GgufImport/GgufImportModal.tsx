@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Modal, Progress, Select, Space, Typography } from 'antd';
+import { Alert, AutoComplete, Button, Input, Modal, Progress, Space, Typography } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import { useId, useRef } from 'react';
 import type { ICatalogModel } from '../ModelCatalog/interfaces';
@@ -272,7 +272,7 @@ export function GgufImportModal({ onClose, onImported }: IGgufImportModalProps):
                         onChange={(event) => value.change('name', event.target.value)}
                     />
                     <label htmlFor={id + '-capability'}>Назначение</label>
-                    <Select
+                    <AutoComplete
                         id={id + '-capability'}
                         aria-label="Назначение модели"
                         value={value.capability}
@@ -280,6 +280,7 @@ export function GgufImportModal({ onClose, onImported }: IGgufImportModalProps):
                         options={[
                             { value: 'chat', label: 'Чат' },
                             { value: 'embedding', label: 'Эмбеддинги' },
+                            { value: 'rerank', label: 'Реранкинг' },
                         ]}
                         onChange={(next) => value.change('capability', next)}
                     />

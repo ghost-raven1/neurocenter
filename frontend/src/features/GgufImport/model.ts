@@ -1,6 +1,7 @@
 import type { IGgufImportAccept, IGgufImportIntent, IGgufImportReceipt } from '../../../../services/shared/gguf-import';
 import type { IGgufImportPolicy } from '../../../../services/shared/gguf-import-policy.cjs';
 import type { ICatalogModel } from '../ModelCatalog/interfaces';
+import { isCapabilitySlug } from '../ModelCatalog/modelCatalogState';
 
 export type {
     IGgufImportAccept as GgufImportAccept,
@@ -128,11 +129,13 @@ export function readImportedModel(value: unknown, receipt: IGgufImportReceipt): 
         throw Error('Карточка модели не подтверждает этот импорт. Проверьте состояние загрузки.');
     return value as unknown as ICatalogModel;
 }
-export function acceptance(name: string, description: string, capability: 'chat' | 'embedding'): IGgufImportAccept {
+export function acceptance(name: string, description: string, capability: string): IGgufImportAccept {
     if (!name.trim() || name.trim().length > 128 || /[\x00-\x1f\x7f]/.test(name))
         throw Error('Введите название: от 1 до 128 символов.');
     if (description.length > 4000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(description))
         throw Error('Описание: до 4000 символов без служебных знаков.');
+    if (!isCapabilitySlug(capability))
+        throw Error('Назначение — slug: строчные буквы, цифры и дефис, до 32 символов, начинается с буквы.');
     return { name: name.trim(), description: description.trim(), capability };
 }
 export function formatBytes(bytes: number): string {

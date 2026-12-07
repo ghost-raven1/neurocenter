@@ -6,7 +6,7 @@ import { ArchiveAssetButton } from '../AssetManagement/ArchiveAssetButton';
 import { eligibleEmbedding } from '../ProjectEmbedding/model';
 import type { useBridge } from '../McpBridge/hooks/useBridge';
 import {
-    modelCapabilityLabels,
+    modelCapabilityLabel,
     modelLocationLabel,
     modelUsesApiConnection,
     unverifiedStatusLabel,
@@ -221,7 +221,7 @@ export function ModelCard({
                         {model.name}
                     </Button>
                     <span>
-                        {modelCapabilityLabels[model.capability]}
+                        {modelCapabilityLabel(model.capability)}
                         <span aria-hidden="true"> · </span>
                         {modelLocationLabel(model)}
                     </span>

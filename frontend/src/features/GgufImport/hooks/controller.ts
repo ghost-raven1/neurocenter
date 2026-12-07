@@ -29,7 +29,7 @@ export interface IGgufImportState {
     notified: boolean;
     name: string;
     description: string;
-    capability: 'chat' | 'embedding';
+    capability: string;
     acceptLocked: boolean;
 }
 export const initialGgufImport = (): IGgufImportState => ({
