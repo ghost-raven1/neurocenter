@@ -3,7 +3,7 @@ title: 'FR-102: шаблон проекта — schema + API (lifecycle, гла�
 type: 'feature'
 ticket: '5'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -111,8 +111,38 @@ export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
 cd services/catalog-service && npm test -- project-template
 ```
 Ожидаемо: create/save-version(CAS)/archive/RBAC/idempotency/валидация-ссылок/SHA — зелёные; корневой сьют без деградации.
+Дополнительно (обязательно):
+1. Full migration chain on clean DB (scratch): `ensureCatalogSchema` — все assert, включая project-template.
+2. `node --test scripts/test/retention-inventory.test.mjs` (репозиторий root).
+3. Full catalog-service suite — без деградации.
+4. typecheck — 0 новых ошибок (базовые 6 в src/asset-sources/ не трогать).
 
-## Open Questions
+## Implementation (2026-12-07, branch nc-epic-prj-t5-template, code b7fb1e60)
+
+- **Migration 64** `project-template` (latest was 63 error-events-store): `project_templates` (id uuid, key UNIQUE slug ≤64, head_version ≥0, archived_at, created_by, timestamps) + `project_template_versions` (PK(template_id,version), catalog/knowledge/roles jsonb, sha256 64-hex, request_key, UNIQUE(template_id,request_key), immutable BEFORE UPDATE OR DELETE trigger) + `project_template_requests` (idempotency: PK(actor,request_key), request_hash, result jsonb).
+- **`src/project-template/`**: schema.ts (DDL), schema-contract.ts (47 frozen facts, generated from live scratch-DB introspection via CATALOG_SCHEMA_FACTS_SQL), schema-verification.ts (issues-CTE + DO assert + async assert fn), validation.ts (parse/normalize + canonical-JSON SHA + key/uuid/roles checks), repository.ts (transaction + advisory-lock idempotency AD-D5 + CAS expectedVersion + reference validation edge 7 + security_event per mutation), service.ts (requireMain: activeRole «Главный админ» AND userRoles include, else 403), controller.ts (internal token + x-bridge-actor, same channel as platform/users).
+- **Registrations**: catalog-migrations.ts v64; current-schema-verification.ts (contract + assertProjectTemplateSchema); catalog.module.ts (controller + ProjectTemplateService via useFactory with ModelsService.pool + AccessDb.claims); deploy/production/retention.json (3 tables, mode none); audit-mutation-coverage.test.ts COVERAGE (3 POST routes, kind security).
+- **Routes**: GET /api/project-templates, GET /api/project-templates/:id, POST /api/project-templates, POST /api/project-templates/:id/versions, POST /api/project-templates/:id/archive.
+
+## Verification Results (2026-12-07)
+
+- `npm test -- project-template`: 12/12 (edge 1–9 matrix: create+SHA+security_event, save-version CAS success/conflict, archive irreversible, RBAC 403 level<4 incl. activeRole mismatch, idempotency same-key no-op / different-hash conflict, invalid refs 404 actionable, get head/versions, validation bad-input, get unknown 404, SHA canonical-JSON determinism).
+- Full migration chain on clean scratch DB: migrations 1→64 applied, all schema asserts pass (caught contract md5 drift: initial contract was generated from de-indented DDL — regenerated from exact .ts template literal; function md5 f988f651077481714b3f61043c54ecd6).
+- Full catalog-service suite: 519/519 (59 files) — no degradation.
+- retention-inventory.test.mjs: 10/10 (3 new tables registered).
+- typecheck: 0 new errors (baseline 6 asset-sources pre-existing).
+- Shared dev catalog DB untouched by tests (verified: max migration 56 before/after, no project_template% tables).
+
+## Open Questions — resolved (2026-12-07)
+
+1. **Каталог-ссылки** — RESOLVED: agents → `agent_catalog(id TEXT PK)`, skills → `ai_plugins(id TEXT, kind='skill')`, models → `model_catalog(id TEXT)`. Existence validated at create/save-version (edge 7 → 404 actionable).
+2. **Knowledge-ссылки** — RESOLVED: candidates are per-project (`project_learning_candidates` UNIQUE(project_id,key,version)), candidate id не стабилен → ссылка = тройка `{projectId, key, version}`.
+3. **Roles** — RESOLVED: role-slots `roles: {creator?, invited?}`, значения ∈ ROLES.
+4. **SHA** — RESOLVED: sha256 over canonical-JSON (sorted keys) of `{catalog, knowledge, roles}`; детерминирован, порядок ключей не влияет (тест).
+5. **Отдельный модуль** — RESOLVED: `src/project-template/*` (idiom learning/snapshots), регистрация в `catalog.module.ts` (controller + service via useFactory).
+
+## Open Questions (archive)
+
 
 1. **Каталог-ссылки: agent_ids из какой таблицы?** Рекомендация: agent/skill/model — существующие каталожные id (ai_plugins/ai_skills/model_catalog). Dev-уточнить точные таблицы (project_assets / project_models / agent-каталог). Обоснование: шаблон ссылается на каталожные сущности.
 2. **Knowledge-ссылки: candidate_ids или key?** Рекомендация: key+version (как learning) — детерминированно. Обоснование: candidate_id может измениться, key+version стабилен.
