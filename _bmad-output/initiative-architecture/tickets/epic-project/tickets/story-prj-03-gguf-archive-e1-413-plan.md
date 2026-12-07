@@ -3,7 +3,7 @@ title: 'FR-601: GGUF-импорт из архива (.tar.gz) + фикс E1 ngin
 type: 'feature'
 ticket: '3'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -120,7 +120,38 @@ cd services/catalog-service && npm test -- gguf-import
 ```
 Ожидаемо: nginx location /api/models/gguf-imports/ (8g, >50m не 413, E1); nginx location /api/tool-builds/uploads/ (256m, 100MB не 413, >256m → 413, E2); приёмка .tar.gz (распаковка+SHA+инспекция→READY); повреждённый/чужой отклонён; квота; idempotency; прямой .gguf не сломан; корневой сьют без деградации.
 
-## Open Questions
+## Implementation (2026-12-07, branch nc-epic-prj-t3-gguf, code 05cc26e1)
+
+- **nginx** (`frontend/nginx.production.conf.template`): два точечных location перед общим `/api/` (50m):
+  - `/api/models/gguf-imports/` — `client_max_body_size 8g`, `proxy_request_buffering off`, 600s read+send (E1, паттерн :46-56 archive);
+  - `/api/tool-builds/uploads/` — `client_max_body_size 256m` (лимит UI uploadConstants), 605s read (dedicated-маржа +5s), без buffering off (OQ-5).
+- **Политика** (`shared/gguf-import-policy.cjs` + `.d.cts`): `maximumArchiveBytes` (дефолт 8g) — продукт-лимит .tar.gz-обёртки; валидация — общим циклом policy.
+- **Intent** (`gguf-import.model.ts`): `.gguf` (лимит maximumBytes) ИЛИ `.tar.gz` (лимит maximumArchiveBytes); сообщение расширено; fingerprint/idempotency не тронуты.
+- **Распаковка** (`gguf-import.files.ts` `extractGgufFromArchive`): строгий TAR-ридер (tar@7 Parser strict + maxMetaEntrySize), ровно один верхнеуровневый `.gguf`-член (2+ файла / чужой файл / вложенный путь / служебные записи → ConflictException), size-лимит извлечённого GGUF = maximumBytes, SHA-256 при потоковом извлечении, chmod 400 + sync + атомарный rename поверх архива, partial зачищается в finally.
+- **Сервис** (`gguf-import.service.ts`): после digest архива — extraction; `sha256` (READY/accept-сверка) = SHA извлечённого GGUF, `metadata.archive = {sha256: <SHA архива>, extractedBytes}` — провенанс R9; `accept()` — digest по `extractedBytes` (файл на диске = GGUF, не архив).
+- **Модель** (`gguf-import.repository.ts`): `fileImport.bytes` = `extractedBytes` (файл модели — GGUF, не архив).
+- **Квота/retention**: квота (DB bytes) = байты архива (заявленный upload), disk-capacity = извлечённый GGUF (файл на диске) — оба уровня применяются (Design Notes).
+- **UI** (`frontend/src/features/GgufImport/`): `validateFile(file, limits)` — лимит по типу расширения; `policyKeys` += maximumArchiveBytes (fail-closed сверка с сервером); модалка `accept=".gguf,.tar.gz"` + подсказка; default-name срез `.tar.gz|.gguf`.
+- **Тесты** (`gguf-import-archive.test.ts`, 15): intent-лимиты по типу (6) + extraction (9: валидный, 2 GGUF, чужой файл, вложенный путь, symlink, пустой, oversize, обрыв, abort).
+
+## Verification Results (2026-12-07)
+
+- `npm test -- gguf-import`: 15 новых (gguf-import-archive.test.ts) + все существующие gguf-import-тесты — зелёные (в составе полного суита) (15 новых + существующие gguf-import-тесты).
+- Full catalog-service suite: 5/5 — новые локации держат deadline- и body-инварианты — без деградации.
+- Frontend suite: 522/522 (59 files) — без деградации.
+- nginx-edge-invariant: 463/463 (66 files).
+- typecheck catalog + frontend: 0 ошибок; prettier: чистые.
+
+## Open Questions — resolved (2026-12-07)
+
+1. **nginx 8g vs продукт-лимит 64GB** — RESOLVED: nginx 8g = interim прокси-ceiling (по образцу :46-56 archive); продукт-лимит GGUF = `maximumBytes` (64GB), добавлен отдельный продукт-лимит архива `maximumArchiveBytes` (дефолт 8g — в унисон с nginx). При поднятии продукт-лимита выше 8g — nginx location поднимается синхронно (комментарий в template зафиксирован).
+2. **Несколько GGUF в архиве** — RESOLVED: отклонён (strict: ровно один верхнеуровневый `.gguf`-член; 2+ файла, чужой файл, вложенный путь, symlink — ConflictException; покрыто тестами).
+3. **Распаковка: tmp или прямая** — RESOLVED: архив сначала целиком сохраняется и сверяется (digest) как filename(id); затем извлекается в `partial` (root/<id>.gguf-extract.partial) → SHA-256 → chmod 400 → атомарный rename поверх архива. Partial зачищается в finally при любом исходе (успех/ошибка/abort — покрыто). Повреждённый архив не оставляет частичного GGUF.
+4. **UI** — RESOLVED: один upload с авто-определением по расширению (`accept=".gguf,.tar.gz"`, `validateFile` выбирает лимит по типу; отдельной кнопки нет — NFR-1).
+5. **E2 buffering** — RESOLVED: `proxy_request_buffering off` НЕ берётся для E2 (256m, не weights-поток); E1 — с off (паттерн :46-56). E2-локация держит gateway-дедлайн (605s = 600s + 5s margin для dedicated-локации по инварианту nginx-edge-invariant).
+
+## Open Questions (archive)
+
 
 1. **nginx 8g vs продукт-лимит 64GB — расхождение?** Рекомендация: **nginx 8g = interim прокси-ceiling (по образцу :46-56), продукт-лимит = gguf-import-policy.cjs**; при необходимости импорта >8g — поднять nginx location синхронно с продуктовой политикой. Обоснование: 8g покрывает реальные модели (70B Q4 ≈ 40GB — уже >8g!). **Внимание:** если целевые модели >8g — nginx location поднять до продукт-лимита (dev-решение, согласовать с entry 9 body-budgets).
 2. **Несколько GGUF в архиве?** Рекомендация: **отклонить** (один GGUF на архив). Обоснование: FR-601 «GGUF или архив» = архив-обёртка над одним weights; несколько — не явная политика.
