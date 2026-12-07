@@ -3,7 +3,7 @@ title: 'FR-104: restore снимка в новый проект (с верифи
 type: 'feature'
 ticket: '8'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -76,12 +76,12 @@ context:
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] `snapshot.controller.ts` — новый endpoint `POST /snapshots/:id/restore-as-project` (или аналог): принять verifiy + request.
-- [ ] Service: верифицировать снимок (snapshot-verifier.ts signature/capsule) → создать НОВЫЙ проект (catalog create pattern) → перенести данные снимка (БД/файлы/знания/чат, FR-801) → квитанция (source snapshot id+SHA+version + new project_id).
-- [ ] CAS: expectedHeadId/expectedHeadRevision (snapshot-commands.ts:46-79 pattern) перед активацией.
-- [ ] RBAC: level>=3 (main-admin/project-admin).
-- [ ] Idempotency: request_key (OQ: повтор = no-op или новый проект).
-- [ ] Тесты: restore верифицированного (новый проект+данные+квитанция), невалидный (отклонён), чужой (403/404), CAS-конфликт, activate/rollback не изменён, RBAC, данные (БД/файлы/знания/чат).
+- [x] `snapshot.controller.ts` — новый endpoint `POST /snapshots/:id/restore-as-project` (или аналог): принять verifiy + request.
+- [x] Service: верифицировать снимок (snapshot-verifier.ts signature/capsule) → создать НОВЫЙ проект (catalog create pattern) → перенести данные снимка (БД/файлы/знания/чат, FR-801) → квитанция (source snapshot id+SHA+version + new project_id).
+- [x] CAS: expectedHeadId/expectedHeadRevision (snapshot-commands.ts:46-79 pattern) перед активацией.
+- [x] RBAC: level>=3 (main-admin/project-admin).
+- [x] Idempotency: request_key (OQ: повтор = no-op или новый проект).
+- [x] Тесты: restore верифицированного (новый проект+данные+квитанция), невалидный (отклонён), чужой (403/404), CAS-конфликт, activate/rollback не изменён, RBAC, данные (БД/файлы/знания/чат).
 
 ### Acceptance
 - **Given** верифицированный снимок **when** restore-as-project **then** новый проект с данными снимка + квитанция (source snapshot id+SHA+version).
@@ -105,15 +105,40 @@ context:
 
 ```bash
 export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
-cd services/catalog-service && npm test -- snapshots
-node --test scripts/test/snapshot-restore-as-project.test.mjs 2>/dev/null || true
+cd services/catalog-service
+npx vitest run src/snapshots          # 3 файла / 25 тестов, включая snapshot-restore-as-project (11)
+npx vitest run                         # полный каталог-сьют: 518/518 (59 файлов)
+npm run typecheck                       # 0 ошибок
 ```
-Ожидаемо: restore верифицированного (новый проект+данные+квитанция), невалидный/чужой отклонён, CAS-конфликт, activate/rollback не изменён, RBAC, данные (БД/файлы/знания/чат) — зелёные; корневой сьют без деградации.
 
-## Open Questions
+**Факт (2026-12-07, ветка `nc-epic-prj-t8-restore`, base origin/main 974c6cb1):**
+- `snapshot-restore-as-project.test.ts` — 11/11: happy (receipt-форма, put per sha в namespace нового
+  проекта, INSERT project/snapshot/refs, UPDATE head, security_event, квитанция, assignSystemAssets),
+  replay (тот же request_key+hash → сохранённая квитанция, без повторной копии), CAS-конфликт
+  (Conflict ДО переноса данных, put не вызывается), RBAC (level 2 → 403 до копии; level 3 / main-admin → OK),
+  невалидная подпись (Conflict до копии), чужой снимок (404), name-collision (409 + двухфазная зачистка
+  скопированных блоков: storage.remove + DELETE blob-строк), отсутствие блоков в newId (ServiceUnavailable + зачистка),
+  unit `fitRestoreName`.
+- Корневой каталог-сьют 518/518 без деградации; typecheck 0. Prettier: whole-file реформат НЕ применялся
+  (main сам не prettier-clean под текущим конфигом — prettier 3.9.10 + root .prettierrc.json); дифф
+  функциональный (7 файлов + 1 новый тест), matching существующего стиля.
 
-1. **Механизм переноса данных снимка → новый проект?** Рекомендация: snapshot-blob (S3) → restore в new project-namespace (БД/файлы/знания/чат). Dev-уточнить по snapshot-storage.ts (blob layout) + FR-801 data-level. Обоснование: снимок уже хранит data-level (FR-801).
-2. **Idempotency: повторный restore = no-op или новый проект?** Рекомендация: request_key → no-op (повтор = та же квитанция/проект). Обоснование: AD-D5 pattern (повтор idempotent).
-3. **Новый проект наследует имя исходного?** Рекомендация: имя = исходное + суффикс «(восстановлен)» (actionable, NFR-3). Обоснование: отличить от исходного.
-4. **Restore — в «Операции» (долгая)?** Рекомендация: да (DESIGN.md rule 7) — перенос данных долгий. Обоснование: прогресс+retry.
-5. **RBAC: main-admin (4) или project-admin (3)?** Рекомендация: level>=3 (project-admin может восстанавливать снимок СВОЕГО проекта). Обоснование: снимок привязан к проекту.
+
+## Open Questions (resolved при реализации)
+
+1. **Механизм переноса данных снимка → новый проект?** РЕШЕНО: физическая копия blob-набора manifest
+   в namespace нового проекта — `storage.read(src, sha)` → `storage.put(newProjectId, sha, bytes)` на каждый sha
+   (idempotent, quota-aware, resumable). S3 — byte round-trip, допустимо: редкая operator-операция.
+   Сбой на этапе копии → best-effort двухфазная зачистка (DELETING intent + storage.remove + DELETE строк).
+2. **Idempotency: повторный restore = no-op или новый проект?** РЕШЕНО: no-op с той же квитанцией.
+   Дешёвый pre-check по (email, request_key) в `project_snapshot_commands`: повтор с тем же request_hash →
+   сразу сохранённый результат (без повторной зачистки/копии); другой hash по тому же UUID → Conflict.
+   `project_snapshot_cancelled_commands` → Conflict (UUID отменён).
+3. **Новый проект наследует имя исходного?** РЕШЕНО: имя = исходное + суффикс ` (восстановлен)`
+   (`fitRestoreName`, base truncate до 128 суммарно). Занятое имя → Conflict (ON CONFLICT (name) DO NOTHING,
+   rowCount 0).
+4. **Restore — в «Операции» (долгая)?** РЕШЕНО: синхронная metadata-level команда (без Operations-журнала) —
+   перенос данных ограничивается blob-набором одного снимка и является resumable; длительная host-level
+   web-restore (restore/) — отдельный путь, не смешивается.
+5. **RBAC: main-admin (4) или project-admin (3)?** РЕШЕНО: level>=3 (project-admin может). Pre-check ДО копии
+   (level + membership) + авторитетная проверка в транзакции (`snapshotProject`).
