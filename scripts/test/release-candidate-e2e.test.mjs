@@ -213,7 +213,12 @@ export function compareManifestDigests(manifestA, manifestB) {
     for (const name of ['prometheus', 'alertmanager']) {
         if (manifestA.monitoringImages?.[name] !== manifestB.monitoringImages?.[name])
             throw new Error(
-                'F3: monitoringImages.' + name + ' расходится: ' + manifestA.monitoringImages?.[name] + ' -> ' + manifestB.monitoringImages?.[name],
+                'F3: monitoringImages.' +
+                    name +
+                    ' расходится: ' +
+                    manifestA.monitoringImages?.[name] +
+                    ' -> ' +
+                    manifestB.monitoringImages?.[name],
             );
     }
     const canonicalSha256 = manifestCanonicalSha256(manifestA);
@@ -370,7 +375,15 @@ async function waitForLoad(loadHistory, stepName) {
         const load1 = os.loadavg()[0];
         loadHistory.push({ at: new Date().toISOString(), step: stepName, load1: Number(load1.toFixed(2)) });
         if (load1 < LOAD_LIMIT) return load1;
-        console.log('Load ' + load1.toFixed(2) + ' >= ' + LOAD_LIMIT + ' — внешнее (java/kesl), продолжаем (шаг ' + stepName + ')');
+        console.log(
+            'Load ' +
+                load1.toFixed(2) +
+                ' >= ' +
+                LOAD_LIMIT +
+                ' — внешнее (java/kesl), продолжаем (шаг ' +
+                stepName +
+                ')',
+        );
         return load1;
     }
     for (;;) {
@@ -572,10 +585,7 @@ function e2eOverrideYaml(certFile, keyFile) {
         // (cap_drop:[ALL]) не может создать id_ed25519 при первом старте → model-runtime
         // crash-loop (D-F4-MODEL-CAPDROP). Запуск без cap_drop:[ALL] ОСЛАБЛЯЕТ безопасность,
         // поэтому применяется ТОЛЬКО с NEUROCENTER_E2E_HOST_WORKAROUNDS=1.
-        ...(HOST_WORKAROUNDS ? [
-            '  model-runtime:',
-            '    cap_drop: !override []',
-        ] : []),
+        ...(HOST_WORKAROUNDS ? ['  model-runtime:', '    cap_drop: !override []'] : []),
         '  blitz-fixture:',
         '    image: node:24.22.0-bookworm-slim',
         '    command: [node, /fixture/provider.cjs]',
@@ -872,7 +882,11 @@ async function runF5Live({ client, manifest, record }) {
         .filter(Boolean);
     assert.ok(databases.includes('catalog'), 'F5: нет БД catalog');
     for (const name of databases)
-        assert.match(name, /^(catalog|rag|nc_rag_template|postgres|template0|template1|nc_rag_[0-9a-f]{32})$/, 'F5: ghost-БД ' + name);
+        assert.match(
+            name,
+            /^(catalog|rag|nc_rag_template|postgres|template0|template1|nc_rag_[0-9a-f]{32})$/,
+            'F5: ghost-БД ' + name,
+        );
     record('F5: базы только catalog/rag-шары/service-локали, ghost-БД skills нет', databases.join(', '));
     const columns = (
         await psql(
@@ -958,9 +972,7 @@ async function runF5Live({ client, manifest, record }) {
                 if (/не упёрся/.test(control)) throw error;
                 assert.match(control, /lock timeout|55P03/, 'F5: lock-контроль: ' + control);
             }
-            record(
-                'F5: check-команда работает под чужим advisory-локом; сам лок всё ещё блокирует (' + lockKey + ')',
-            );
+            record('F5: check-команда работает под чужим advisory-локом; сам лок всё ещё блокирует (' + lockKey + ')');
         } finally {
             await holder;
         }
@@ -1043,9 +1055,7 @@ async function provisionBridgeSupply({ client, record }) {
     const bytes = fs.statSync(tgzPath).size;
 
     const list = await containers(client);
-    const catalog = list.find(
-        (item) => item?.Config?.Labels?.['com.docker.compose.service'] === 'catalog-service',
-    );
+    const catalog = list.find((item) => item?.Config?.Labels?.['com.docker.compose.service'] === 'catalog-service');
     assert.ok(catalog?.Name, 'H5: нет контейнера catalog-service для импорта моста');
 
     // Блоб кладётся в хранилище каталога по проверенному пути footprint'а.
@@ -1172,13 +1182,39 @@ async function provisionBridgeSupply({ client, record }) {
             descriptor_sha256=EXCLUDED.descriptor_sha256, native_hash=EXCLUDED.native_hash,
             source_commit=EXCLUDED.source_commit;`;
     await client.run(
-        ['exec', '-T', 'postgres', 'psql', '-U', 'nc_owner', '-d', 'catalog', '-v', 'ON_ERROR_STOP=1', '-c', receiptSql],
+        [
+            'exec',
+            '-T',
+            'postgres',
+            'psql',
+            '-U',
+            'nc_owner',
+            '-d',
+            'catalog',
+            '-v',
+            'ON_ERROR_STOP=1',
+            '-c',
+            receiptSql,
+        ],
         { inherit: true },
     );
     const installSql = `UPDATE bridge_source_settings SET installed_repository=${dq(repository)},
         installed_asset_id=${dq(externalId)} WHERE singleton;`;
     await client.run(
-        ['exec', '-T', 'postgres', 'psql', '-U', 'nc_owner', '-d', 'catalog', '-v', 'ON_ERROR_STOP=1', '-c', installSql],
+        [
+            'exec',
+            '-T',
+            'postgres',
+            'psql',
+            '-U',
+            'nc_owner',
+            '-d',
+            'catalog',
+            '-v',
+            'ON_ERROR_STOP=1',
+            '-c',
+            installSql,
+        ],
         { inherit: true },
     );
     record(`H5: поставка моста ${version} импортирована в каталог (blobs + versions + receipts + installed)`);
@@ -1472,7 +1508,9 @@ async function runLive(args) {
             if (HOST_WORKAROUNDS) {
                 console.warn(
                     '\n[WORKAROUND-TAINT] Прогон выполнен с NEUROCENTER_E2E_HOST_WORKAROUNDS=1: ' +
-                        'результат ' + result + ' помечен workaroundTaint=true и НЕ принимается как ' +
+                        'результат ' +
+                        result +
+                        ' помечен workaroundTaint=true и НЕ принимается как ' +
                         'чистое портируемое GO/NO-GO доказательство. Проверьте, что воркараунды нужны, ' +
                         'или перезапустите с флагом OFF (см. docs/release-candidate-e2e.md).',
                 );
@@ -1736,7 +1774,11 @@ if (process.env.NODE_TEST_CONTEXT) {
         for (const line of source.split('\n')) {
             const trimmed = line.trim();
             // Пропускаем комментарии, определения (`query: (`) и строки-литералы с подстрокой.
-            if (trimmed.startsWith('//') || /query:\s*\(/.test(trimmed) || /['"`]/.test(trimmed) && /query\(/.test(trimmed)) {
+            if (
+                trimmed.startsWith('//') ||
+                /query:\s*\(/.test(trimmed) ||
+                (/['"`]/.test(trimmed) && /query\(/.test(trimmed))
+            ) {
                 continue;
             }
             // На satisf-пути вызов всегда является await-нутым top-level выражением `await query(`.

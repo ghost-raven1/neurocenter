@@ -148,7 +148,10 @@ export async function verifyProductionBridge({ check, request, query, platform =
     await check(
         'Продление истёкшего подключения через gateway сохраняет ID и журнал, старый ключ больше не действует',
         async () => {
-            await query('catalog', `UPDATE bridge_devices SET expires_at=now()-interval '1 second' WHERE id='${deviceId}'`);
+            await query(
+                'catalog',
+                `UPDATE bridge_devices SET expires_at=now()-interval '1 second' WHERE id='${deviceId}'`,
+            );
             // Idempotency: access OUR device row by id (data[0] shifts when a prior run
             // left additional devices for this actor on a persistent stack).
             assert.equal(
