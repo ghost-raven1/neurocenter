@@ -3,7 +3,7 @@ title: 'FR-608: открытое множество capability модели + с
 type: 'feature'
 ticket: '1'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -72,14 +72,14 @@ context:
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] `model.interfaces.ts:1` — `TModelCapability` → открытый slug-тип (например `export type TModelCapability = string & { __capability?: never }` + валидатор `isCapabilitySlug`); задокументировать известные (chat/embedding/vision/multimodal/rerank) константой `KNOWN_CAPABILITIES` (справочная, не блокирующая).
-- [ ] `model-validation.ts:55-56` — заменить union-check на `isCapabilitySlug(body.capability)`; ошибка → «Укажите назначение модели (capability) — slug из строчных букв/цифр/дефиса.»; сохранить fields (:50).
-- [ ] `gguf-import.model.ts:79` — заменить `['chat','embedding'].includes(...)` на `isCapabilitySlug(...)` (GGUF-импорт принимает любой корректный slug); сохранить `validateModelCreate` (:82).
-- [ ] `agent-tools.service.ts:141` — `card.capability !== 'embedding'` → сравнение со slug 'embedding' (поведение publicChats не меняется).
-- [ ] Содержательная проба capability (ollama-client.ts:149-153 + inference.controller): «проверить модель» = реальный вызов по назначению (chat→turn, embedding→embed+dimension, rerank→rerank-вызов, vision→image-input); результат пробы (success/failed + причина) в карточку/receipt.
-- [ ] UI: capability-чипы карточки — рендер произвольного slug (без закрытого списка); KNOWN_CAPABILITIES — только подсказка.
-- [ ] Migration 53+: capability уже text-колонка (model_catalog.descriptor jsonb) — проверить, что slug не сломает существующие CHECK-констрейнты; при наличии CHECK на capability — расширить (dev-уточнение).
-- [ ] Тесты: slug-валидация (принять/отклонить), содержательная проба (chat/embedding/rerank), GGUF-приёмка rerank, agent-tools-фильтр, capability-change revision+event.
+- [x] `model.interfaces.ts:1` — `TModelCapability` → открытый slug-тип (например `export type TModelCapability = string & { __capability?: never }` + валидатор `isCapabilitySlug`); задокументировать известные (chat/embedding/vision/multimodal/rerank) константой `KNOWN_CAPABILITIES` (справочная, не блокирующая).
+- [x] `model-validation.ts:55-56` — заменить union-check на `isCapabilitySlug(body.capability)`; ошибка → «Укажите назначение модели (capability) — slug из строчных букв/цифр/дефиса.»; сохранить fields (:50).
+- [x] `gguf-import.model.ts:79` — заменить `['chat','embedding'].includes(...)` на `isCapabilitySlug(...)` (GGUF-импорт принимает любой корректный slug); сохранить `validateModelCreate` (:82).
+- [x] `agent-tools.service.ts:141` — `card.capability !== 'embedding'` → сравнение со slug 'embedding' (поведение publicChats не меняется).
+- [x] Содержательная проба capability (ollama-client.ts:149-153 + inference.controller): «проверить модель» = реальный вызов по назначению (chat→turn, embedding→embed+dimension, rerank→rerank-вызов, vision→image-input); результат пробы (success/failed + причина) в карточку/receipt.
+- [x] UI: capability-чипы карточки — рендер произвольного slug (без закрытого списка); KNOWN_CAPABILITIES — только подсказка.
+- [x] Migration 53+: capability уже text-колонка (model_catalog.descriptor jsonb) — проверить, что slug не сломает существующие CHECK-констрейнты; при наличии CHECK на capability — расширить (dev-уточнение).
+- [x] Тесты: slug-валидация (принять/отклонить), содержательная проба (chat/embedding/rerank), GGUF-приёмка rerank, agent-tools-фильтр, capability-change revision+event.
 
 ### Acceptance
 - **Given** capability='rerank' **when** создать модель **then** карточка создана (open set), slug принят.
@@ -105,11 +105,64 @@ export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
 cd services/catalog-service && npm test -- model-validation gguf-import agent-tools ollama
 node --test scripts/test/model-capability.test.mjs 2>/dev/null || true
 ```
-Ожидаемо: slug-валидация (принять/отклонить), содержательная проба (chat/embedding/rerank), GGUF-приёмка rerank, agent-tools-фильтр, capability-change revision+event — зелёные; корневой сьют без деградации.
+Ожидаемо: см. раздел Verification Results.
 
 ## Open Questions
 
-1. **Branded type vs plain string для TModelCapability?** Рекомендация: **branded slug-тип + `isCapabilitySlug` валидатор** (type-safe + open set). Обоснование: чистый `string` теряет type-safety; closed union нарушает FR-608.
-2. **Содержательная проба rerank/vision — какие endpoint'ы?** Рекомендация: dev-уточнение (Ollama rerank endpoint, vision = image в chat). Если endpoint отсутствует у runtime — проба = «capability не подтверждена» (не провал модели).
-3. **UI: capability-чипы — иконки для KNOWN, slug для прочих?** Рекомендация: KNOWN → иконка+label, прочие → slug-тег (StatusTag-совместимо, DESIGN.md rule 1).
-4. **Нужен ли CHECK-констрейнт на capability в БД?** Рекомендация: **нет** (open set); валидация только на уровне сервиса (model-validation). При наличии существующего CHECK — dev-уточнить и снять.
+1. **Branded type vs plain string?** — РЕШЕНО: branded slug-тип (`string & { [capabilityBrand]: true }`)
+   + type guard `isCapabilitySlug` (строчные латинские буквы, цифры, дефис; ≤32; начинается с буквы).
+   `KNOWN_CAPABILITIES` (chat, embedding, vision, multimodal, rerank) — справочный набор, не whitelist.
+2. **Endpoint'ы содержательной пробы?** — РЕШЕНО: живой probe Ollama 0.35.1
+   (контейнер neurocenter-model-runtime-1, 2026-12-07): `/api/rerank` отсутствует (404 page not found),
+   `/api/embed`, `/api/chat`, `/api/show` — есть. Диспетчеризация `capabilityProbe`: embedding→`/api/embed`
+   (проверка векторов), vision/multimodal→chat с картинкой (visionFixture), остальные (chat, rerank,
+   произвольные slug)→реальный chat-turn. Metadata-контрпункт `/api/show` только для известных slug
+   (chat→completion, vision→vision, embedding→embedding); для произвольных slug metadata-гейт не
+   блокирует — назначение остаётся декларацией (R9), проба доказывает живость инференса.
+3. **UI-чипы?** — РЕШЕНО: `modelCapabilityLabels` расширен (multimodal, rerank); произвольный slug
+   рендерится как есть через `modelCapabilityLabel`. Создание модели — AutoComplete с подсказками KNOWN
+   + свободный slug (паттерн-правило формы); GGUF-импорт — тот же AutoComplete. Каталог-валидатор
+   (modelCatalogState) теперь принимает любой валидный slug, а не только KNOWN.
+4. **CHECK-констрейнт в БД?** — НЕ НУЖЕН: `model_catalog.descriptor` — JSONB с единственным
+   `CHECK(jsonb_typeof(descriptor)='object')` (model-schema.ts); capability — поле descriptor,
+   миграция не требуется (проверено).
+
+## Implementation
+
+- `model.interfaces.ts` — `TModelCapability` = branded slug (`string & { [capabilityBrand]: true }`),
+  `isCapabilitySlug` (строчные латинские буквы/цифры/дефис; ≤32; начинается с буквы; без хвостового
+  и двойного дефиса — `/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/`), `KNOWN_CAPABILITIES` (chat, embedding, vision,
+  multimodal, rerank) — справочный набор, `EMBEDDING_CAPABILITY`; `IModelUpdate.capability?` добавлен.
+- `model-validation.ts` — create: `isCapabilitySlug` вместо union; device-codex: только chat/vision;
+  update: принимает `capability` (slug-валидация) — смена назначения = контент-изменение карточки.
+- `models.repository.ts` — `update()`: `capabilityChanged` входит в no-op-проверку; descriptor получает
+  новый capability; ревизия + `security_event('model.update')` — существующий паттерн (R9).
+- `gguf-import.model.ts` — `ggufAcceptance`: `isCapabilitySlug` вместо `['chat','embedding']`.
+- `agent-tools.service.ts` — publicChats-фильтр через `EMBEDDING_CAPABILITY` (поведение то же).
+- `device-codex.service.ts` — guard: `capability !== 'chat' && !== 'vision'`; cast для shared-валидатора.
+- `ollama-client.ts` — `capabilityProbe` (embedding→embed, vision/multimodal→chat-vision, остальное→chat)
+  и `ollamaMetadataCapability` (chat→completion, vision→vision, embedding→embedding, иначе null —
+  metadata-гейт не применяется); `check()` использует оба; `probeChat(model, signal, vision)`.
+  `infer()` не тронут: embed-эндпоинт только для capability=embedding, chat — для не-embedding.
+- `services/shared/gguf-import.d.ts` — `IGgufImportAccept.capability: string`.
+- Frontend `ModelCatalog`: `ICatalogModel.capability: string`; `modelCapabilityLabels` +multimodal/rerank,
+  `isCapabilitySlug`, `modelCapabilityLabel` (slug как есть при неизвестном); каталог-валидатор принимает
+  любой валидный slug; ModelCard/ModelDetails/OpenCodeCandidatePreview — через label-функцию;
+  ModelEditModal — AutoComplete (подсказки KNOWN + свой slug, паттерн + max 32).
+- Frontend `GgufImport`: capability-селект → AutoComplete (chat/embedding/rerank + свой slug);
+  `acceptance()` — slug-валидация; state-тип `string`.
+- `project-embedding.validation.ts` — НЕ ТРОНУТ (embedding-pin инвариантен).
+
+## Verification Results (2026-12-07, node v24.22.0)
+
+- `model-capability-open-set.test.ts` — 20/20 (slug-валидация accept/reject, ggufAcceptance,
+  capabilityProbe/ollamaMetadataCapability, check(): chat/embedding/vision/multimodal/rerank-пробы
+  на fetch-моке Ollama, содержательный сбой, update: ревизия+security_event / no-op, agent-tools фильтр).
+- Плановый сёт `npm test -- model-validation gguf-import agent-tools ollama` — 8/8.
+- Корневой сьют catalog-service (`npm test`, все 59 файлов) — **527/527**, без деградации.
+- `npm run typecheck` (catalog-service) — 0 новых ошибок (baseline: 6 в asset-sources, до-нас).
+- Frontend `npm run typecheck` — чисто; `vitest run ModelCatalog GgufImport` — 61/61 (10 файлов).
+- Живой probe Ollama 0.35.1 (neurocenter-model-runtime-1): `/api/rerank` → 404 page not found;
+  `/api/embed`, `/api/chat`, `/api/show` — эндпоинты существуют.
+- Migration: capability — поле `descriptor` JSONB, per-key CHECK отсутствует (model-schema.ts) —
+  миграция не требуется.
