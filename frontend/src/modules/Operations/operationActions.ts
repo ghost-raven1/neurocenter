@@ -19,6 +19,8 @@ function canCancel(operation: IOperation, canWrite: boolean, currentMainAdmin: b
             return ['QUEUED', 'RUNNING'].includes(operation.state);
         case 'tool-build':
             return currentMainAdmin && ['QUEUED', 'RUNNING'].includes(operation.state);
+        case 'model-hosting':
+            return currentMainAdmin && ['RUNNING'].includes(operation.state);
         default:
             return canWrite;
     }
@@ -47,7 +49,8 @@ export function operationActions(
                 BRIDGE_JOB_ID.test(operation.resourceId)) ||
             (capabilities.executor === 'tool-build' &&
                 operation.resourceType === 'tool-build' &&
-                BRIDGE_JOB_ID.test(operation.resourceId)));
+                BRIDGE_JOB_ID.test(operation.resourceId)) ||
+            (capabilities.executor === 'model-hosting' && operation.resourceType === 'model'));
     const recovery = operationKnowledgeRecovery(operation);
     return {
         cancel: own && capabilities!.cancel.supported && canCancel(operation, canWrite, currentMainAdmin),

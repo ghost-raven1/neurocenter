@@ -175,6 +175,29 @@ export class GgufModelRuntime {
             throw error;
         }
     }
+    /**
+     * FR-602: идемпотентная зачистка частичного prepare (Ollama-модель по alias + intent-строка).
+     * CREATED не откатывается (успех — это stop, не cancel). Недоступный Ollama — неподтверждённое
+     * состояние: метод бросает, и исполнитель не пишет receipt 'cancelled'.
+     */
+    async cleanupPartial(model: IModel, actor: string, signal: AbortSignal): Promise<void> {
+        signal.throwIfAborted();
+        const intent = await this.intent(model.id);
+        if (!intent || intent.state === 'CREATED') return;
+        const limits = ggufImportPolicy(intent.limits);
+        const tag = await this.provider.tag(intent.alias, limits, signal);
+        if (tag) await this.provider.delete(intent.alias, limits, signal);
+        signal.throwIfAborted();
+        await this.transaction(async (db) => {
+            await this.authorize(actor, model, db, true);
+            signal.throwIfAborted();
+            const current = await this.intent(model.id, db);
+            if (current && current.state !== 'CREATED')
+                await db.query("DELETE FROM model_gguf_runtime_intents WHERE model_id=$1 AND state<>'CREATED'", [
+                    model.id,
+                ]);
+        });
+    }
     async prepare(
         model: IModel,
         actor: string,

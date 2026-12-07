@@ -47,7 +47,9 @@ export function useOperationActions({ reload, enabled = true }: IOperationAction
                         content:
                             operation.actions?.executor === 'rag-reindex'
                                 ? 'Переиндексация будет остановлена. Прежнее активное поколение сохранится.'
-                                : 'Отмена доступна, пока мост не начал работу. Уже выполняющееся задание остановить здесь нельзя.',
+                                : operation.actions?.executor === 'model-hosting'
+                                  ? 'Операция хостинга будет остановлена, а частичные артефакты зачищены.'
+                                  : 'Отмена доступна, пока мост не начал работу. Уже выполняющееся задание остановить здесь нельзя.',
                         okText: 'Отменить задание',
                         cancelText: 'Вернуться',
                         okButtonProps: { danger: true },

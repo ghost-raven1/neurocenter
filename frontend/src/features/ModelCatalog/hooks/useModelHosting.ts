@@ -91,7 +91,7 @@ export function useModelHosting(model: ICatalogModel, onSettled?: () => Promise<
     }, [busy, refresh]);
     const operate = async (action: TModelHostingAction): Promise<void> => {
         const owns = captureOwner();
-        if (!owns() || lock.current || busy) return;
+        if (!owns() || lock.current || (busy && action !== 'cancel')) return;
         lock.current = true;
         const generation = ++request.current;
         setSubmitting(true);

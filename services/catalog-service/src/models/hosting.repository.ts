@@ -121,7 +121,13 @@ export class ModelHostingRepository {
                     log=COALESCE(log,'[]'::jsonb)||$5::jsonb WHERE operation_id=$1`,
                     [
                         row.operation_id,
-                        state === 'running' ? 'RUNNING' : state === 'completed' ? 'SUCCEEDED' : 'FAILED',
+                        state === 'running'
+                            ? 'RUNNING'
+                            : state === 'completed'
+                              ? 'SUCCEEDED'
+                              : state === 'cancelled'
+                                ? 'CANCELLED'
+                                : 'FAILED',
                         progress.progress,
                         state === 'failed' ? progress.message.slice(0, 1000) : null,
                         JSON.stringify([

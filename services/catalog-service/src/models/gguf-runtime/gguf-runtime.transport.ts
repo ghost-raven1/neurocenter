@@ -207,6 +207,26 @@ export class GgufOllamaTransport {
             await file.close();
         }
     }
+    /** FR-602: удаление частично созданной модели; 404 = уже отсутствует (idempotent). */
+    async delete(alias: string, limits: IGgufImportPolicy, signal: AbortSignal) {
+        const owned = await this.call(
+            '/api/delete',
+            {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ model: alias }),
+            },
+            limits,
+            signal,
+        );
+        try {
+            await owned.response.body?.cancel();
+            if (owned.response.status === 200 || owned.response.status === 404) return;
+            throw new ConflictException('Ollama не подтвердил удаление модели. Проверьте состояние локального Ollama.');
+        } finally {
+            owned.close();
+        }
+    }
     async create(alias: string, sha256: string, limits: IGgufImportPolicy, signal: AbortSignal) {
         const result = await this.json(
             await this.call(

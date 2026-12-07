@@ -1,4 +1,4 @@
-export type THostingAction = 'start' | 'stop' | 'check';
+export type THostingAction = 'start' | 'stop' | 'check' | 'cancel';
 
 export interface IHostingProgress {
     stage: string;
@@ -9,7 +9,7 @@ export interface IHostingProgress {
 export interface IHostingOperation extends IHostingProgress {
     id: string;
     action: THostingAction;
-    state: 'running' | 'completed' | 'failed';
+    state: 'running' | 'completed' | 'failed' | 'cancelled';
     startedAt: string;
     finishedAt: string | null;
 }

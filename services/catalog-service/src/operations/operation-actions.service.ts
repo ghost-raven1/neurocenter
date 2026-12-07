@@ -10,6 +10,7 @@ import {
 import type { Request } from 'express';
 import { CatalogService } from '../catalog/catalog.service';
 import type { IOperation, IOperationPage, TOperationState } from '../catalog/dto';
+import { ModelHostingService } from '../models/hosting.service';
 import { ModelsService } from '../models/models.service';
 import type { IModelActor } from '../models/model-access';
 import { ProjectReindexService } from '../models/project-reindex.service';
@@ -52,6 +53,7 @@ export class OperationActionsService implements OnModuleInit {
         private readonly reindex: ProjectReindexService,
         private readonly builds: PackageBuildService,
         private readonly systemRoles: SystemRoleService,
+        private readonly hosting: ModelHostingService,
         private readonly requests: OperationActionStore,
     ) {}
     async onModuleInit(): Promise<void> {
@@ -128,11 +130,11 @@ export class OperationActionsService implements OnModuleInit {
                       ? no('Доступ к проекту отозван.')
                       : !canCancelBridgeJob(job.kind, job.state)
                         ? ['running', 'reconciling'].includes(job.state)
-                          // Для работающего задания «исполнитель уже завершён» — неверная причина.
-                          ? no(
-                                'Отмена после начала выполнения недоступна для этого вида задания. Результат сверяется с устройством; при ошибке прежнее локальное состояние сохраняется.',
-                            )
-                          : no('Задание уже завершено; отмена недоступна.')
+                            ? // Для работающего задания «исполнитель уже завершён» — неверная причина.
+                              no(
+                                  'Отмена после начала выполнения недоступна для этого вида задания. Результат сверяется с устройством; при ошибке прежнее локальное состояние сохраняется.',
+                              )
+                            : no('Задание уже завершено; отмена недоступна.')
                         : { supported: true };
             }
         } else if (operation.resourceType === 'rag-reindex' && uuid(operation.resourceId) && operation.projectId) {
@@ -192,7 +194,38 @@ export class OperationActionsService implements OnModuleInit {
         } else if (operation.resourceType === 'model') {
             executor = 'model-hosting';
             retry = no('Откройте карточку модели и повторите действие с её актуальной ревизией.');
-            cancel = no('Исполнитель хостинга не поддерживает отмену из журнала.');
+            const job = (
+                await this.models.pool.query(
+                    'SELECT id,state,action,model_id,actor FROM model_hosting_jobs WHERE operation_id=$1',
+                    [operation.operationId],
+                )
+            ).rows[0];
+            if (job && job.actor === operation.actor) {
+                const card = (
+                    await this.models.pool.query('SELECT revision,runtime FROM model_catalog WHERE id=$1', [
+                        job.model_id,
+                    ])
+                ).rows[0];
+                if (card) {
+                    target = {
+                        id: job.model_id,
+                        jobId: job.id,
+                        action: job.action,
+                        state: job.state,
+                        revision: Number(card.revision),
+                    };
+                    cancel =
+                        !own ||
+                        actor.activeRole !== 'Главный админ' ||
+                        !actor.claims.userRoles.includes('Главный админ')
+                            ? no('Отмена требует владельца операции и действующей роли главного администратора.')
+                            : ['remote-openai', 'remote-ollama', 'device-codex'].includes(String(card.runtime))
+                              ? no('Удалённое или Codex-задание не поддерживает отмену.')
+                              : job.state === 'running'
+                                ? { supported: true }
+                                : no('Операция уже завершена; отмена недоступна.');
+                }
+            }
         } else if (operation.resourceType === 'tool-build') {
             executor = 'tool-build';
             retry = no('Откройте упаковщик и создайте новый запрос с проверенным источником.');
@@ -444,6 +477,30 @@ export class OperationActionsService implements OnModuleInit {
                 operationId: operation.operationId,
                 state: build.state === 'CANCELLING' ? 'RUNNING' : build.state,
                 message: build.message,
+            };
+        }
+        if (executor === 'model-hosting' && action === 'cancel') {
+            const value = await this.hosting.control(
+                String(target.id),
+                { action: 'cancel', expectedRevision: Number(target.revision) },
+                actor.email,
+            );
+            const job = (
+                await this.models.pool.query('SELECT state,message FROM model_hosting_jobs WHERE operation_id=$1', [
+                    operation.operationId,
+                ])
+            ).rows[0];
+            return {
+                operationId: operation.operationId,
+                state:
+                    job?.state === 'cancelled'
+                        ? 'CANCELLED'
+                        : job?.state === 'completed'
+                          ? 'SUCCEEDED'
+                          : job?.state === 'failed'
+                            ? 'FAILED'
+                            : 'RUNNING',
+                message: job && job.state !== 'running' ? job.message : value.message,
             };
         }
         throw new ConflictException('Эта запись не поддерживает управление исполнителем.');

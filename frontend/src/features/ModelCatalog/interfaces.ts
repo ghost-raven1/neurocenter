@@ -96,7 +96,7 @@ export interface IRemoteConnectionInput {
     timeoutMs?: number;
 }
 
-export type TModelHostingAction = 'start' | 'stop' | 'check';
+export type TModelHostingAction = 'start' | 'stop' | 'check' | 'cancel';
 
 export interface IModelHosting {
     state: 'unavailable' | 'missing' | 'stopped' | 'ready' | 'busy' | 'error';
@@ -105,7 +105,7 @@ export interface IModelHosting {
     operation?: {
         id: string;
         action: TModelHostingAction;
-        state: 'running' | 'completed' | 'failed';
+        state: 'running' | 'completed' | 'failed' | 'cancelled';
         stage: string;
         message: string;
         progress: number | null;

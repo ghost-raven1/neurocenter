@@ -16,7 +16,7 @@ import { AccessDb } from '../access/access-db';
 import { ModelsService } from './models.service';
 import { OllamaClient } from './ollama-client';
 import { ModelHostingRepository } from './hosting.repository';
-import { hostingOperation } from './hosting.utils';
+import { hostingOperation, HostingCancelled } from './hosting.utils';
 import {
     type THostingAction,
     type IHostingJobRow,
@@ -31,14 +31,14 @@ import { withModelUsage } from '../model-usage/model-usage.context';
 import { projectEmbeddingPin } from './project-embedding.validation';
 
 const lock = "hashtextextended('neurocenter:model-hosting',0)";
-const actions: readonly string[] = ['start', 'stop', 'check'];
+const actions: readonly string[] = ['start', 'stop', 'check', 'cancel'];
 
 /** Один исполнитель на общий runtime; процесс HTTP не держит открытый запрос до конца загрузки. */
 @Injectable()
 export class ModelHostingService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly logger = createLogger('catalog-service');
     private readonly repository: ModelHostingRepository;
-    private active?: { abort: AbortController; work: Promise<void> };
+    private active?: { abort: AbortController; work: Promise<void>; jobId: string };
     private readonly starting = new Set<Promise<void>>();
     private stopping = false;
 
@@ -261,6 +261,26 @@ export class ModelHostingService implements OnModuleInit, BeforeApplicationShutd
                 lease.release(false);
                 released = true;
                 const running = await this.repository.latest(id);
+                if (action === 'cancel') {
+                    // Исполнитель держит блокировку: отменить можем только своё живое задание.
+                    if (running?.state === 'running' && this.active?.jobId === running.id) {
+                        this.active.abort.abort(new HostingCancelled());
+                        return {
+                            state: 'busy',
+                            message: 'Отмена операции выполняется. Дождитесь подтверждения завершения.',
+                            checkedAt: await this.repository.checkedAt(id),
+                            operation: hostingOperation(running),
+                        };
+                    }
+                    if (running?.state === 'running')
+                        return {
+                            state: 'busy',
+                            message: running.message,
+                            checkedAt: await this.repository.checkedAt(id),
+                            operation: hostingOperation(running),
+                        };
+                    return await this.status(model);
+                }
                 if (running?.state === 'running' && running.action === action) {
                     return {
                         state: 'busy',
@@ -282,7 +302,21 @@ export class ModelHostingService implements OnModuleInit, BeforeApplicationShutd
             if (this.stopping) {
                 throw new ConflictException('Сервис перезапускается. Повторите действие после запуска.');
             }
-            if (action !== 'stop') await requireFeaturesEnabled(['model_hosting']);
+            if (action !== 'stop' && action !== 'cancel') await requireFeaturesEnabled(['model_hosting']);
+            if (action === 'cancel') {
+                // interruptStale выше закрыл незавершённые операции; защищаемся от гонки.
+                const running = await this.repository.latest(id);
+                if (running?.state === 'running' && this.active?.jobId === running.id) {
+                    this.active.abort.abort(new HostingCancelled());
+                    return {
+                        state: 'busy',
+                        message: 'Отмена операции выполняется. Дождитесь подтверждения завершения.',
+                        checkedAt: await this.repository.checkedAt(id),
+                        operation: hostingOperation(running),
+                    };
+                }
+                return await this.status(current);
+            }
             const row = await this.repository.create(lease, id, action, actor);
             const abort = new AbortController();
             if (this.stopping) {
@@ -291,7 +325,7 @@ export class ModelHostingService implements OnModuleInit, BeforeApplicationShutd
             const work = this.execute(lease, current, row, abort, ggufLimits).catch(() => {
                 this.logger.error('Исполнитель хостинга завершился. Повторите действие после проверки состояния.');
             });
-            this.active = { abort, work };
+            this.active = { abort, work, jobId: row.id };
             transferred = true;
             void work.finally(() => {
                 if (this.active?.work === work) {
@@ -479,12 +513,35 @@ export class ModelHostingService implements OnModuleInit, BeforeApplicationShutd
             );
         } catch (error) {
             const reason = abort.signal.aborted ? abort.signal.reason : error;
-            const message =
+            let cancelled = reason instanceof HostingCancelled;
+            let message =
                 reason instanceof Error && !('code' in reason)
                     ? reason.message.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 1000)
                     : 'Управление хостингом не выполнено. Проверьте доступ к хранилищу и повторите действие.';
+            if (cancelled && model.fileImport && this.gguf) {
+                // Зачистка частичного артефакта подтверждена до записи конечного состояния (no fire-and-forget).
+                try {
+                    await this.gguf.cleanupPartial(model, row.actor, new AbortController().signal);
+                } catch (cleanupError) {
+                    cancelled = false;
+                    message =
+                        'Отмена запрошена, но состояние runtime не подтверждено. Проверьте модель и повторите действие.';
+                    this.logger.error(
+                        'Не удалось зачистить частичный артефакт при отмене хостинга: ' +
+                            (cleanupError instanceof Error ? cleanupError.message : String(cleanupError)),
+                    );
+                }
+            }
             try {
-                await this.repository.update(row, { stage: 'failed', message, progress: null }, 'failed');
+                await this.repository.update(
+                    row,
+                    {
+                        stage: cancelled ? 'cancelled' : 'failed',
+                        message,
+                        progress: null,
+                    },
+                    cancelled ? 'cancelled' : 'failed',
+                );
             } catch {
                 this.logger.error(
                     'Не удалось сохранить отказ хостинга; незавершённая операция будет закрыта после восстановления связи.',

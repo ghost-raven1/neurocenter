@@ -57,7 +57,10 @@ export function ModelHostingView({
                   : stateName === 'missing' || stateName === 'stopped'
                     ? ClockCircleOutlined
                     : ExclamationCircleOutlined;
-        const message = error || (operation?.state === 'failed' && operation.message) || hosting?.message;
+        const message =
+            error ||
+            ((operation?.state === 'failed' || operation?.state === 'cancelled') && operation.message) ||
+            hosting?.message;
         return (
             <div className={`model-runtime model-runtime_${stateName || 'unknown'}`}>
                 <div className="model-runtime__summary">
@@ -82,6 +85,19 @@ export function ModelHostingView({
                         <span>{operation?.message || 'Выполняем действие…'}</span>
                         <Progress size="small" percent={percent} status="active" showInfo={percent !== undefined} />
                     </div>
+                )}
+                {canManage && busy && !remote && !deviceCodex && (
+                    <Button
+                        type="text"
+                        danger
+                        size="small"
+                        aria-label={`Отменить операцию модели ${model.name}`}
+                        onClick={() => {
+                            void operate('cancel');
+                        }}
+                    >
+                        Отменить операцию
+                    </Button>
                 )}
                 {(error || operation?.state === 'failed') && (
                     <div role="alert" className="model-runtime__error">
@@ -158,6 +174,9 @@ export function ModelHostingView({
                     Проверено: {new Date(hosting.checkedAt).toLocaleString('ru-RU')}
                 </Typography.Text>
             )}
+            {operation?.state === 'cancelled' && (
+                <Alert type="info" showIcon message="Операция отменена оператором" description={operation.message} />
+            )}
             {operation?.state === 'failed' && (
                 <Alert
                     type="error"
@@ -217,6 +236,16 @@ export function ModelHostingView({
                             Выгрузить из памяти
                         </Button>
                     </>
+                )}
+                {canManage && !remote && !deviceCodex && busy && (
+                    <Button
+                        danger
+                        onClick={() => {
+                            void operate('cancel');
+                        }}
+                    >
+                        Отменить операцию
+                    </Button>
                 )}
                 <Button
                     type="link"
