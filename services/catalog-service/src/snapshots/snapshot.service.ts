@@ -4,28 +4,37 @@ import {
     ForbiddenException,
     Injectable,
     Logger,
+    NotFoundException,
     ServiceUnavailableException,
     type OnModuleDestroy,
     type OnModuleInit,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createPool } from '../database/pool';
 import { CatalogService } from '../catalog/catalog.service';
 import { DeviceStore } from '../devices/device-store';
 import { DeviceJobs } from '../devices/device-jobs';
 import { managedBinding } from '../devices/device-compatibility';
-import { normalizeEmail, type IAccessActor } from '../access/access.model';
+import { normalizeEmail, roleLevel, type IAccessActor } from '../access/access.model';
 import { securityEvent } from '../access/security-events';
 import { assertInternal } from '../access/access.controller';
-import { SnapshotRepository, snapshotUuid, snapshotCreateInput } from './snapshot-repository';
-import { SnapshotStorage } from './snapshot-storage';
+import {
+    SnapshotRepository,
+    snapshotUuid,
+    snapshotCreateInput,
+    snapshotInput,
+    snapshotHash,
+    snapshotExpectedHead,
+    assertSnapshotHead,
+} from './snapshot-repository';
+import { SnapshotStorage, type ISnapshotBlob } from './snapshot-storage';
 import { SnapshotSigner } from './snapshot-signature';
-import { SnapshotCommands } from './snapshot-commands';
+import { SnapshotCommands, fitRestoreName } from './snapshot-commands';
 import { SnapshotGarbageCollector } from './snapshot-gc';
 import { SNAPSHOT_CHUNK_BYTES } from '../../../shared/project-snapshot.cjs';
 import { createLogger } from '../../../shared/logging.cjs';
-import type { ISnapshotCreate, ISnapshotRow } from './snapshot-interfaces';
+import type { ISnapshotCreate, ISnapshotRestoreInput, ISnapshotRestoreResult, ISnapshotRow } from './snapshot-interfaces';
 
 /** AD-D3 fallback period: one in-process GC attempt per hour (OQ-1 of story-s3-snapshot-gc). */
 const GC_FALLBACK_INTERVAL_MS = 60 * 60 * 1000;
@@ -201,6 +210,146 @@ export class SnapshotService implements OnModuleInit, OnModuleDestroy {
             }
         }
         return (await this.repository.list(project, actor)).find((item) => item.snapshotId === row.id)!;
+    }
+    /**
+     * FR-104: restore a verified snapshot as a NEW project.
+     *
+     * Path: verify (fail-closed) -> CAS pre-check -> idempotency pre-check ->
+     * physical blob copy into the new project namespace (idempotent, resumable)
+     * -> transactional command (project entity + re-signed snapshot row + refs + head + audit)
+     * -> system asset assignment. On any failure after the copy starts, the copied
+     * blobs are purged (best effort, two-phase like GC) — the source project is never mutated.
+     */
+    async restoreAsProject(
+        req: Request,
+        project: string,
+        id: string,
+        body: ISnapshotRestoreInput,
+    ): Promise<ISnapshotRestoreResult> {
+        snapshotInput(body, ['requestKey', 'expectedHeadId', 'expectedHeadRevision']);
+        if (!snapshotUuid(body.requestKey)) throw new BadRequestException('Нужен сохранённый UUID действия.');
+        snapshotExpectedHead(body);
+        const actor = this.actor(req);
+        const source = (await this.pool.query('SELECT * FROM projects WHERE id=$1', [project])).rows[0];
+        if (!source) throw new NotFoundException('Проект не найден.');
+        const row = (
+            await this.pool.query<ISnapshotRow>(
+                'SELECT * FROM project_snapshots WHERE project_id=$1 AND id=$2',
+                [project, id],
+            )
+        ).rows[0];
+        if (!row) throw new NotFoundException('Снимок не найден.');
+        await this.commands.verified(row);
+        // CAS pre-check (authoritative check repeats in the transaction): fail before any data transfer.
+        assertSnapshotHead(source, body);
+        // RBAC pre-check (level >= 3, authoritative check repeats in the transaction): fail before the copy.
+        const account = (
+            await this.pool.query('SELECT is_main_admin,enabled FROM platform_users WHERE email=$1', [actor.email])
+        ).rows[0];
+        if (!account?.enabled) throw new ForbiddenException('Учётная запись отключена.');
+        if (!(actor.activeRole === 'Главный админ' && account.is_main_admin)) {
+            const members = (
+                await this.pool.query(
+                    'SELECT role FROM project_members WHERE project_id=$1 AND lower(principal_name)=$2',
+                    [project, actor.email],
+                )
+            ).rows;
+            if (!members.some((member: { role: string }) => member.role === actor.activeRole && roleLevel(member.role) >= 3))
+                throw new ForbiddenException('Недостаточно актуальных прав на снимки проекта.');
+        }
+        const hash = snapshotHash({ projectId: project, kind: 'restore-as-project', input: { id, ...body } });
+        const cancelled = (
+            await this.pool.query('SELECT 1 FROM project_snapshot_cancelled_commands WHERE email=$1 AND request_key=$2', [
+                actor.email,
+                body.requestKey,
+            ])
+        ).rows[0];
+        if (cancelled) throw new ConflictException('Действие отменено. Для нового действия нужен новый UUID.');
+        const previous = (
+            await this.pool.query(
+                'SELECT request_hash,result FROM project_snapshot_commands WHERE email=$1 AND request_key=$2',
+                [actor.email, body.requestKey],
+            )
+        ).rows[0];
+        if (previous) {
+            if (previous.request_hash !== hash)
+                throw new ConflictException('UUID уже использован для другого действия. Выберите новый.');
+            return JSON.parse(previous.result) as ISnapshotRestoreResult;
+        }
+        const refs = (
+            await this.pool.query<{ sha256: string }>(
+                'SELECT sha256 FROM project_snapshot_blob_refs WHERE snapshot_id=$1 ORDER BY sha256',
+                [id],
+            )
+        ).rows;
+        if (!refs.length) throw new ConflictException('Опись снимка не содержит блоков.');
+        const newProjectId = 'prj-' + randomUUID();
+        const storage = this.storage();
+        const copied: string[] = [];
+        try {
+            for (const ref of refs) {
+                const bytes = await storage.read(project, ref.sha256);
+                await storage.put(newProjectId, ref.sha256, bytes);
+                copied.push(ref.sha256);
+            }
+        } catch (error) {
+            await this.cleanupRestoredBlobs(newProjectId);
+            throw error;
+        }
+        try {
+            const result = await this.commands.restoreAsProject(project, id, actor, body, {
+                newProjectId,
+                newSnapshotId: randomUUID(),
+                projectName: fitRestoreName(String(source.name)),
+            });
+            // A restored project is a full project: REQUIRED system assets, same as createProject.
+            await this.catalog.assignSystemAssets(newProjectId);
+            return result;
+        } catch (error) {
+            await this.cleanupRestoredBlobs(newProjectId);
+            throw error;
+        }
+    }
+    /** Two-phase purge of blobs copied for a failed restore (same intent discipline as GC). */
+    private async cleanupRestoredBlobs(projectId: string): Promise<void> {
+        const storage = this.storage();
+        const client = await this.pool.connect();
+        try {
+            await client.query('BEGIN');
+            const rows = (
+                await client.query<ISnapshotBlob & { sha256: string }>(
+                    "UPDATE project_snapshot_blobs SET state='DELETING' WHERE project_id=$1 AND state='LIVE' RETURNING sha256,bytes,storage_id,version_id",
+                    [projectId],
+                )
+            ).rows;
+            await client.query('COMMIT'); // Never undo this intent after touching the object store.
+            for (const row of rows) {
+                try {
+                    await storage.remove(projectId, row.sha256, row);
+                    const deleteClient = await this.pool.connect();
+                    try {
+                        await deleteClient.query('BEGIN');
+                        await deleteClient.query(
+                            "DELETE FROM project_snapshot_blobs WHERE project_id=$1 AND sha256=$2 AND state='DELETING'",
+                            [projectId, row.sha256],
+                        );
+                        await deleteClient.query('COMMIT');
+                    } catch (error) {
+                        await deleteClient.query('ROLLBACK').catch(() => undefined);
+                        throw error;
+                    } finally {
+                        deleteClient.release();
+                    }
+                } catch (error) {
+                    log.warn('Не удалось очистить блок после отмены restore-as-project', { err: error });
+                }
+            }
+        } catch (error) {
+            await client.query('ROLLBACK').catch(() => undefined);
+            log.warn('Не удалось очистить данные нового проекта после отмены restore-as-project', { err: error });
+        } finally {
+            client.release();
+        }
     }
     /** Keep the memory slot until a slow receiver finishes or disconnects. */
     async binary(res: Response, read: () => Promise<Buffer>): Promise<void> {

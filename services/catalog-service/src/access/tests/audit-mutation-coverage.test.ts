@@ -103,6 +103,7 @@ const COVERAGE: Array<[string, { kind: "operations" | "security" | "allow"; note
     ["DELETE api/ai-plugins/:id", { kind: "security", note: "project CRUD/members/assets/plugins пишут security_events (project-*-repository, securityEvent)" }],
     ["POST api/projects/:id/versions/:sid/activate", { kind: "operations", note: "snapshot commands (activate/rollback/cancel/release-profile/delete) пишут operations в snapshots" }],
     ["POST api/projects/:id/versions/:sid/rollback", { kind: "operations", note: "snapshot commands (activate/rollback/cancel/release-profile/delete) пишут operations в snapshots" }],
+    ["POST api/projects/:id/versions/:sid/restore-as-project", { kind: "operations", note: "snapshot restore-as-project (FR-104): security_events (snapshot.restore-as-project) + квитанция в project_snapshot_commands" }],
     ["POST api/projects/:id/versions/:sid/cancel", { kind: "operations", note: "snapshot commands (activate/rollback/cancel/release-profile/delete) пишут operations в snapshots" }],
     ["POST api/projects/:id/release-profile", { kind: "operations", note: "snapshot commands (activate/rollback/cancel/release-profile/delete) пишут operations в snapshots" }],
     ["DELETE api/projects/:id/versions/:sid", { kind: "operations", note: "snapshot commands (activate/rollback/cancel/release-profile/delete) пишут operations в snapshots" }],

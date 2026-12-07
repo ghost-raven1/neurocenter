@@ -242,6 +242,17 @@ export class CatalogService implements OnModuleInit, OnModuleDestroy {
     }
 
     /**
+     * Назначить REQUIRED-набор системных ассетов проекту (FR-104: проект, созданный
+     * restore-as-project из снимка, — полноценный проект, как при createProject).
+     *
+     * @param {string} projectId - id созданного проекта.
+     * @returns {Promise<void>}
+     */
+    public assignSystemAssets(projectId: string): Promise<void> {
+        return this.db.assignSystemAssets(projectId);
+    }
+
+    /**
      * Обновить проект.
      *
      * @param idOrName - id или имя.

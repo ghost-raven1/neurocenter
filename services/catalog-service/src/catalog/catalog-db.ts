@@ -278,7 +278,7 @@ export class CatalogDb {
      * @param {string} projectId - id созданного проекта.
      * @returns {Promise<void>}
      */
-    private async assignSystemAssets(projectId: string): Promise<void> {
+    public async assignSystemAssets(projectId: string): Promise<void> {
         let assets: Awaited<ReturnType<typeof projectSystemAssets>>;
         try {
             assets = await projectSystemAssets();

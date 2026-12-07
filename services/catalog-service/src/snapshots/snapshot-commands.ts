@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { IAccessActor } from '../access/access.model';
 import { securityEvent } from '../access/security-events';
@@ -10,13 +10,21 @@ import { assertProjectCatalogAsset } from '../devices/project-skill';
 import {
     SnapshotRepository,
     assertSnapshotHead,
+    snapshotExpectedHead,
     snapshotHash,
     snapshotInput,
     snapshotUuid,
 } from './snapshot-repository';
 import { recordProjectQuotaUsage } from '../project-quota-usage/quota-usage-core';
 import { SnapshotSigner } from './snapshot-signature';
-import type { ISnapshotCommand, ISnapshotHead, ISnapshotProfileInput, ISnapshotRow } from './snapshot-interfaces';
+import type {
+    ISnapshotCommand,
+    ISnapshotHead,
+    ISnapshotProfileInput,
+    ISnapshotRestoreInput,
+    ISnapshotRestoreResult,
+    ISnapshotRow,
+} from './snapshot-interfaces';
 import { snapshotManifestHash } from '../../../shared/project-snapshot.cjs';
 
 export const snapshotSignedPayload = (row: ISnapshotRow) => ({
@@ -27,6 +35,12 @@ export const snapshotSignedPayload = (row: ISnapshotRow) => ({
     manifestSha256: row.manifest_sha256,
     manifest: row.manifest,
 });
+/** FR-104 (OQ-3): восстановленный проект отличается от исходного суффиксом; имя — до 128 символов. */
+export const RESTORE_NAME_SUFFIX = ' (восстановлен)';
+export function fitRestoreName(base: string): string {
+    const limit = 128 - RESTORE_NAME_SUFFIX.length;
+    return (base.length > limit ? base.slice(0, limit).replace(/\s+$/, '') : base) + RESTORE_NAME_SUFFIX;
+}
 /** A server head/profile refers only to an immutable verified full image, never a row-sync marker. */
 export class SnapshotCommands {
     constructor(
@@ -34,7 +48,7 @@ export class SnapshotCommands {
         private readonly signer: SnapshotSigner,
         private readonly catalog: CatalogService,
     ) {}
-    private async verified(row: ISnapshotRow): Promise<void> {
+    async verified(row: ISnapshotRow): Promise<void> {
         if (
             row.status !== 'VERIFIED' ||
             !row.manifest ||
@@ -75,6 +89,123 @@ export class SnapshotCommands {
                     after: { headId: id, headRevision: revision },
                 });
                 return { headId: id, headRevision: revision };
+            },
+        );
+    }
+    /**
+     * FR-104: restore a verified snapshot as a NEW project (separate path from move/activate-rollback).
+     * The physical blob copy into the new project namespace happens BEFORE this transaction (service);
+     * here we only verify, create the project entity, re-sign the image, bind the blob refs,
+     * set the new project head and write the transactional audit + idempotency receipt.
+     */
+    async restoreAsProject(
+        projectId: string,
+        id: string,
+        actor: IAccessActor,
+        input: ISnapshotRestoreInput,
+        plan: { newProjectId: string; newSnapshotId: string; projectName: string },
+    ): Promise<ISnapshotRestoreResult> {
+        snapshotInput(input, ['requestKey', 'expectedHeadId', 'expectedHeadRevision']);
+        snapshotExpectedHead(input);
+        return this.repository.command(
+            projectId,
+            actor,
+            input.requestKey,
+            'restore-as-project',
+            { id, ...input },
+            async (client, project) => {
+                assertSnapshotHead(project, input);
+                const row = await this.repository.row(client, projectId, id, true);
+                await this.verified(row);
+                const inserted = await client.query(
+                    `INSERT INTO projects(id,name,external_resource_id,state,retention,quota,rag_project_key,fs_root_path)
+                     VALUES($1,$2,NULL,'ACTIVE',30,NULL,$1,NULL) ON CONFLICT (name) DO NOTHING RETURNING id`,
+                    [plan.newProjectId, plan.projectName],
+                );
+                if (!inserted.rowCount)
+                    throw new ConflictException('Проект с таким названием уже существует. Переименуйте исходный проект.');
+                const signature = await this.signer.signature(
+                    snapshotSignedPayload({ ...row, id: plan.newSnapshotId, project_id: plan.newProjectId }),
+                );
+                const now = new Date().toISOString();
+                await client.query(
+                    `INSERT INTO project_snapshots(
+                        id,project_id,request_key,request_hash,email,role,device_id,binding_id,parent_id,
+                        expected_head_id,expected_head_revision,status,manifest,manifest_sha256,signature,
+                        total_bytes,job_id,upload_completed_at,verified_at
+                     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::uuid,$10,$11,'VERIFIED',$12,$13,$14,$15,NULL,now(),now())`,
+                    [
+                        plan.newSnapshotId,
+                        plan.newProjectId,
+                        randomUUID(),
+                        snapshotHash({ projectId: plan.newProjectId, kind: 'restore-as-project', id }),
+                        row.email,
+                        row.role,
+                        row.device_id,
+                        row.binding_id,
+                        id,
+                        row.expected_head_id,
+                        row.expected_head_revision,
+                        JSON.stringify(row.manifest),
+                        row.manifest_sha256,
+                        JSON.stringify(signature),
+                        Number(row.total_bytes),
+                    ],
+                );
+                const refs = (
+                    await client.query<{ sha256: string }>(
+                        'SELECT sha256 FROM project_snapshot_blob_refs WHERE snapshot_id=$1 ORDER BY sha256',
+                        [id],
+                    )
+                ).rows;
+                if (!refs.length) throw new ConflictException('Опись снимка не содержит блоков.');
+                const present = (
+                    await client.query<{ n: number }>(
+                        'SELECT count(*)::int AS n FROM project_snapshot_blobs WHERE project_id=$1 AND sha256 = ANY($2::text[])',
+                        [plan.newProjectId, refs.map((ref) => ref.sha256)],
+                    )
+                ).rows[0];
+                if (present.n !== refs.length)
+                    throw new ServiceUnavailableException('Блоки данных нового проекта не подготовлены. Повторите операцию.');
+                await client.query(
+                    'INSERT INTO project_snapshot_blob_refs(snapshot_id,project_id,sha256) SELECT $1,$2,sha256 FROM project_snapshot_blob_refs WHERE snapshot_id=$3',
+                    [plan.newSnapshotId, plan.newProjectId, id],
+                );
+                await client.query(
+                    'UPDATE projects SET head_snapshot_id=$2,head_snapshot_date=$3,head_author=$4,head_revision=1,updated_at=now() WHERE id=$1',
+                    [plan.newProjectId, plan.newSnapshotId, now, actor.email],
+                );
+                await securityEvent(client, {
+                    actor: actor.email,
+                    action: 'snapshot.restore-as-project',
+                    resourceId: plan.newProjectId,
+                    before: {
+                        sourceProjectId: projectId,
+                        sourceSnapshotId: id,
+                        sourceManifestSha256: row.manifest_sha256,
+                        sourceHeadId: project.head_snapshot_id ?? null,
+                        sourceHeadRevision: Number(project.head_revision),
+                    },
+                    after: {
+                        projectId: plan.newProjectId,
+                        projectName: plan.projectName,
+                        snapshotId: plan.newSnapshotId,
+                        headRevision: 1,
+                        manifestSha256: row.manifest_sha256,
+                    },
+                });
+                return {
+                    projectId: plan.newProjectId,
+                    projectName: plan.projectName,
+                    snapshotId: plan.newSnapshotId,
+                    source: {
+                        projectId,
+                        snapshotId: id,
+                        manifestSha256: row.manifest_sha256!,
+                        sdkVersion: row.manifest?.sdkVersion ?? null,
+                    },
+                    headRevision: 1,
+                };
             },
         );
     }

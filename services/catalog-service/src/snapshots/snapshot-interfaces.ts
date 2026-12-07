@@ -52,3 +52,18 @@ export interface ISnapshotProfileInput extends ISnapshotCommand {
     expectedProfileRevision: number;
     moveHead?: ISnapshotHead;
 }
+/** FR-104: restore a verified snapshot as a NEW project (separate path from move/activate-rollback). */
+export interface ISnapshotRestoreInput extends ISnapshotCommand, ISnapshotHead {}
+export interface ISnapshotRestoreSource {
+    projectId: string;
+    snapshotId: string;
+    manifestSha256: string;
+    sdkVersion: string | null;
+}
+export interface ISnapshotRestoreResult {
+    projectId: string;
+    projectName: string;
+    snapshotId: string;
+    source: ISnapshotRestoreSource;
+    headRevision: number;
+}

@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Put, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { SnapshotService } from './snapshot.service';
-import type { ISnapshotCreate } from './snapshot-interfaces';
+import type { ISnapshotCreate, ISnapshotRestoreInput } from './snapshot-interfaces';
 
 /** Metadata and bounded raw chunks pass through the same authorized Gateway. */
 @Controller('api/projects/:id')
@@ -51,6 +51,16 @@ export class ProjectSnapshotsController {
     }
     @Get('versions/:sid/manifest') manifest(@Req() req: Request, @Param('id') id: string, @Param('sid') sid: string) {
         return this.snapshots.repository.manifest(id, sid, this.snapshots.actor(req));
+    }
+    /** FR-104: verified snapshot -> NEW project (data copied into the new project namespace). */
+    @Post('versions/:sid/restore-as-project')
+    restoreAsProject(
+        @Req() req: Request,
+        @Param('id') id: string,
+        @Param('sid') sid: string,
+        @Body() body: ISnapshotRestoreInput,
+    ) {
+        return this.snapshots.restoreAsProject(req, id, sid, body);
     }
     @Get('profiles') profiles(@Req() req: Request, @Param('id') id: string) {
         return this.snapshots.commands.profiles(id, this.snapshots.actor(req));
