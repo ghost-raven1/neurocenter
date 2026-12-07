@@ -124,7 +124,8 @@ export class GgufImportRepository {
                 format: 'gguf',
                 uploadId: row.id,
                 sha256: row.sha256,
-                bytes: Number(row.bytes),
+                // FR-601 E1: для .tar.gz файл модели — извлечённый GGUF, не архив.
+                bytes: row.metadata?.archive?.extractedBytes ?? Number(row.bytes),
                 fileName: row.file_name,
                 architecture: row.metadata.architecture,
                 version: row.metadata.version,

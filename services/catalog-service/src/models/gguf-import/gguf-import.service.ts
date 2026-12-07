@@ -44,7 +44,8 @@ export class GgufImports {
     constructor(
         readonly pool: Pool,
         root: string,
-        private readonly policy: () => Promise<Readonly<IGgufImportPolicy>> = async () => configuredGgufImportPolicy(ggufPolicyEnv()),
+        private readonly policy: () => Promise<Readonly<IGgufImportPolicy>> = async () =>
+            configuredGgufImportPolicy(ggufPolicyEnv()),
         private readonly flags = () => requireFeaturesEnabled(['gguf_import']),
         private readonly streamPool: Pool = pool,
     ) {
@@ -259,7 +260,25 @@ export class GgufImports {
                 );
             }
             await check();
-            const metadata = await inspectGguf(this.files.filename(id), row.limits, check);
+            // FR-601 E1: .tar.gz — обёртка ровно над одним GGUF. Извлекаем, атомарно заменяем
+            // архив на диске извлечённым файлом; SHA архива и GGUF — провенанс (R9) в metadata.
+            let extractedBytes: number | undefined;
+            const archiveSha = row.file_name.toLowerCase().endsWith('.tar.gz') ? sha256 : undefined;
+            if (archiveSha) {
+                const extracted = await this.files.extractGgufFromArchive(
+                    id,
+                    row.limits.maximumBytes,
+                    controller.signal,
+                    check,
+                    row.limits.checkIntervalMs,
+                );
+                extractedBytes = extracted.bytes;
+                sha256 = extracted.sha256;
+            }
+            const metadata = {
+                ...(await inspectGguf(this.files.filename(id), row.limits, check)),
+                ...(archiveSha && extractedBytes ? { archive: { sha256: archiveSha, extractedBytes } } : {}),
+            };
             await check();
             await assertGgufCapacity(this.files.root, row.limits);
             committing = true;
@@ -335,9 +354,10 @@ export class GgufImports {
         await this.flags();
         this.requireFiles();
         await this.authorize(actor, row.auth_epoch);
+        // FR-601 E1: для .tar.gz на диске лежит извлечённый GGUF — сверяем по его байтам/SHA.
         await this.files.digest(
             id,
-            Number(row.bytes),
+            row.metadata?.archive?.extractedBytes ?? Number(row.bytes),
             row.sha256,
             async () => {
                 await this.authorize(actor, row.auth_epoch);

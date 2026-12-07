@@ -5,6 +5,8 @@ export interface IGgufMetadata {
     architecture: string;
     tensorCount: number;
     metadataCount: number;
+    /** .tar.gz-обёртка (FR-601 E1): провенанс R9 — SHA-256 архива и байты извлечённого GGUF. */
+    archive?: { sha256: string; extractedBytes: number };
 }
 export interface IGgufFileImport {
     format: 'gguf';

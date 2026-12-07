@@ -2,6 +2,7 @@
 /** Defaults are configurable admission policy; each created import retains its effective snapshot. */
 const DEFAULT_GGUF_IMPORT_POLICY = Object.freeze({
     maximumBytes: 64 * 1024 ** 3,
+    maximumArchiveBytes: 8 * 1024 ** 3,
     storageQuotaBytes: 256 * 1024 ** 3,
     maximumPendingImports: 32,
     metadataBytes: 64 * 1024 ** 2,

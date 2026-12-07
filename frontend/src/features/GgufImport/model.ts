@@ -16,6 +16,7 @@ const object = (value: unknown): value is Record<string, unknown> =>
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 const policyKeys: (keyof IGgufImportPolicy)[] = [
     'maximumBytes',
+    'maximumArchiveBytes',
     'storageQuotaBytes',
     'maximumPendingImports',
     'metadataBytes',
@@ -38,14 +39,20 @@ export function readPolicy(value: unknown): Readonly<IGgufImportPolicy> {
         throw Error('Сервер не подтвердил лимиты импорта. Повторите проверку.');
     return { ...value } as unknown as IGgufImportPolicy;
 }
-export function validateFile(file: File, maximumBytes: number): void {
+export function validateFile(
+    file: File,
+    limits: Pick<IGgufImportPolicy, 'maximumBytes' | 'maximumArchiveBytes'>,
+): void {
+    // FR-601 E1: .gguf (продукт-лимит maximumBytes) или .tar.gz с одним GGUF (maximumArchiveBytes).
+    const isArchive = file.name.toLowerCase().endsWith('.tar.gz');
     if (
-        !file.name.toLowerCase().endsWith('.gguf') ||
+        (!isArchive && !file.name.toLowerCase().endsWith('.gguf')) ||
         file.name.startsWith('.') ||
         /[\\/\x00-\x1f\x7f]/.test(file.name) ||
         new TextEncoder().encode(file.name).length > 240
     )
-        throw Error('Выберите один файл .gguf с именем до 240 байт без служебных символов.');
+        throw Error('Выберите один файл .gguf (или .tar.gz с одним GGUF) с именем до 240 байт без служебных символов.');
+    const maximumBytes = isArchive ? limits.maximumArchiveBytes : limits.maximumBytes;
     if (!positive(file.size) || file.size > maximumBytes)
         throw Error('Размер файла превышает действующий лимит или файл пуст.');
 }
@@ -64,7 +71,7 @@ export function readReceipt(value: unknown, key: string, previous?: IGgufImportR
     )
         throw Error('Квитанция импорта не подтверждена. Номер запроса сохранён.');
     const policy = readPolicy(value.limits);
-    validateFile({ name: value.fileName, size: value.bytes } as File, policy.maximumBytes);
+    validateFile({ name: value.fileName, size: value.bytes } as File, policy);
     if (
         previous &&
         (((previous.state === 'ACCEPTED' || previous.state === 'CANCELLED') && value.state !== previous.state) ||

@@ -101,6 +101,29 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Request-ID $request_id;
     }
+    # FR-601 (E1): GGUF-импорт — weights-поток до interim 8g (продукт-лимит = gguf-import-policy.cjs);
+    # перед общим /api/ (50m), чтобы матчился первым. proxy_request_buffering off — как archive.
+    location /api/models/gguf-imports/ {
+        client_max_body_size 8g;
+        proxy_request_buffering off;
+        proxy_http_version 1.1;
+        proxy_pass http://api-gateway:4000;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Request-ID $request_id;
+    }
+    # FR-601 (E2): source-упаковка (256m = лимит UI uploadConstants); buffering off не нужен (не weights-поток).
+    location /api/tool-builds/uploads/ {
+        client_max_body_size 256m;
+        proxy_http_version 1.1;
+        proxy_read_timeout 605s;
+        proxy_pass http://api-gateway:4000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Request-ID $request_id;
+    }
     location /api/ {
         proxy_pass http://api-gateway:4000;
         proxy_read_timeout 600s;

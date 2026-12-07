@@ -1,5 +1,7 @@
 export interface IGgufImportPolicy {
     maximumBytes: number;
+    /** .tar.gz-обёртка: interim weights-ceiling (FR-601 E1; nginx location 8g). */
+    maximumArchiveBytes: number;
     storageQuotaBytes: number;
     maximumPendingImports: number;
     metadataBytes: number;

@@ -93,8 +93,8 @@ export function GgufImportModal({ onClose, onImported }: IGgufImportModalProps):
             }
         >
             <Typography.Paragraph type="secondary">
-                Выберите один полный файл .gguf для чата или эмбеддингов. После импорта запуск и проверка хостинга
-                выполняются отдельно.
+                Выберите один полный файл .gguf (или .tar.gz с одним GGUF) для чата или эмбеддингов. После импорта
+                запуск и проверка хостинга выполняются отдельно.
             </Typography.Paragraph>
             {!value.canWrite && <Alert type="info" showIcon message="Импорт доступен главному администратору." />}
             {!value.availability.enabled && (
@@ -167,7 +167,7 @@ export function GgufImportModal({ onClose, onImported }: IGgufImportModalProps):
                     <input
                         ref={fileInput}
                         type="file"
-                        accept=".gguf"
+                        accept=".gguf,.tar.gz"
                         hidden
                         aria-label="Выбрать файл GGUF"
                         onChange={(event) => {

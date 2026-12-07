@@ -45,23 +45,25 @@ export function ggufReceipt(row: IGgufUploadRow): IGgufImportReceipt {
 export function ggufIntent(raw: unknown, limits: IGgufImportPolicy): IGgufImportIntent {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         throw new BadRequestException('Выберите GGUF и передайте UUID, имя и размер.');
-    const item = raw as Record<string, unknown>;
+    const item = raw as Record<string, unknown>,
+        // FR-601 E1: .gguf (продукт-лимит maximumBytes) или .tar.gz-обёртка с одним GGUF (maximumArchiveBytes).
+        isArchive = typeof item.fileName === 'string' && item.fileName.toLowerCase().endsWith('.tar.gz');
     if (
         Object.keys(item).some((key) => !['requestKey', 'fileName', 'bytes', 'expectedSha256'].includes(key)) ||
         !uploadId(item.requestKey) ||
         typeof item.fileName !== 'string' ||
         Buffer.byteLength(item.fileName, 'utf8') > 240 ||
-        !item.fileName.toLowerCase().endsWith('.gguf') ||
+        (!isArchive && !item.fileName.toLowerCase().endsWith('.gguf')) ||
         /[\\/\x00-\x1f\x7f]/.test(item.fileName) ||
         item.fileName.startsWith('.') ||
         !Number.isSafeInteger(item.bytes) ||
         Number(item.bytes) < 1 ||
-        Number(item.bytes) > limits.maximumBytes ||
+        Number(item.bytes) > (isArchive ? limits.maximumArchiveBytes : limits.maximumBytes) ||
         (item.expectedSha256 !== undefined &&
             (typeof item.expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.expectedSha256)))
     )
         throw new BadRequestException(
-            'Нужен один файл .gguf в пределах настроенного размера, UUID и необязательный SHA-256.',
+            'Нужен один файл .gguf (или .tar.gz с одним GGUF) в пределах настроенного размера, UUID и необязательный SHA-256.',
         );
     return {
         requestKey: item.requestKey.toLowerCase(),

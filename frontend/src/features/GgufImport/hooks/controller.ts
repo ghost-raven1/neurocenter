@@ -197,7 +197,7 @@ export function createGgufImportController(deps: IDependencies) {
                 }
                 if (!current()) return;
                 update({ policy, limitsError: '' });
-                validateFile(file, policy.maximumBytes);
+                validateFile(file, policy);
                 newWork();
                 assertJournal();
                 const key = state.key ?? deps.uuid();
@@ -216,7 +216,7 @@ export function createGgufImportController(deps: IDependencies) {
                 await read(current, signal);
                 return;
             }
-            validateFile(file, receipt.limits.maximumBytes);
+            validateFile(file, receipt.limits);
             if (file.name !== receipt.fileName || file.size !== receipt.bytes)
                 throw Error('Для повтора выберите тот же файл: ' + receipt.fileName + '.');
             if (!current()) return;
@@ -320,7 +320,11 @@ export function createGgufImportController(deps: IDependencies) {
             try {
                 validateFile(
                     file,
-                    state.receipt?.limits.maximumBytes ?? state.policy?.maximumBytes ?? Number.MAX_SAFE_INTEGER,
+                    state.receipt?.limits ??
+                        state.policy ?? {
+                            maximumBytes: Number.MAX_SAFE_INTEGER,
+                            maximumArchiveBytes: Number.MAX_SAFE_INTEGER,
+                        },
                 );
                 if (state.receipt && (state.receipt.fileName !== file.name || state.receipt.bytes !== file.size))
                     throw Error('Для продолжения выберите ' + state.receipt.fileName + ' с тем же размером.');
@@ -328,7 +332,9 @@ export function createGgufImportController(deps: IDependencies) {
                     file,
                     loaded: 0,
                     error: '',
-                    ...(!nameEdited && !state.name ? { name: file.name.replace(/\.gguf$/i, '').slice(0, 128) } : {}),
+                    ...(!nameEdited && !state.name
+                        ? { name: file.name.replace(/\.tar\.gz$|\.gguf$/i, '').slice(0, 128) }
+                        : {}),
                 });
             } catch (error) {
                 update({ error: errorMessage(error, 'Не удалось выбрать GGUF. Прежний файл сохранён.') });
