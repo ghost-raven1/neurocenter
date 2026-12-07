@@ -19,7 +19,12 @@
  * тем же requestKey идемпотентна); ошибки логируются как warn.
  */
 import { createHash } from 'node:crypto';
+import { checkQuota } from '../../../shared/quota-guard.cjs';
+import { createLogger } from '../../../shared/logging.cjs';
+import { internalFetch } from '../../../shared/request-context.cjs';
 import type { ISkillFileChange } from './skill-journal';
+
+const log = createLogger('skills-service');
 
 export interface ISkillQuotaUsageRecord {
     /** project_id, к которому относится изменение (каталог UUID). */
@@ -104,8 +109,8 @@ export async function deliverSkillQuotaUsage(
     }
     const base = (options.catalogUrl ?? process.env.CATALOG_SERVICE_URL ?? 'http://127.0.0.1:4100').replace(/\/+$/, '');
     const token = options.internalToken ?? process.env.NEUROCENTER_INTERNAL_TOKEN ?? '';
-    const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-    const warn = options.warn ?? ((message: string) => console.warn(message));
+    const fetchImpl = options.fetchImpl ?? internalFetch;
+    const warn = options.warn ?? ((message: string) => log.warn(message));
     let delivered = 0;
     for (const record of records) {
         try {
@@ -114,7 +119,7 @@ export async function deliverSkillQuotaUsage(
                 {
                     method: 'POST',
                     headers: { 'content-type': 'application/json', 'x-neurocenter-internal': token },
-                    body: JSON.stringify({ dimension: 'current', deltaBytes: record.deltaBytes, requestKey: record.requestKey }),
+                    body: JSON.stringify({ dimension: 'current', deltaBytes: record.deltaBytes, request_key: record.requestKey }),
                 },
             );
             if (!response.ok) {
@@ -136,4 +141,15 @@ export async function deliverSkillQuotaUsage(
 /** Конструктор для инъекции в хранилище: best-effort доставка без проброса ошибок. */
 export const deliverSkillQuota: TDeliverSkillQuotaUsage = async (records) => {
     await deliverSkillQuotaUsage(records);
+};
+
+export type TEnforceSkillQuota = (request: { projectId: string; estimateBytes: number }) => Promise<void>;
+
+/**
+ * Enforcement (AD-D4): сравнение с currentBytesLimit ДО durable-записи.
+ * used — только из accounting каталога (измерение current); отказ — QuotaError
+ * (507 превышение / 503 лимиты не подтверждены), его маппит хранилище.
+ */
+export const enforceSkillQuota: TEnforceSkillQuota = async (request) => {
+    await checkQuota({ projectId: request.projectId, dimension: 'current', estimateBytes: request.estimateBytes });
 };

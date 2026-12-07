@@ -75,9 +75,9 @@ test('production compose совпадает с моделью окружения
     assert.deepEqual(drift, []);
     assert.deepEqual(dead.dead, []);
     assert.deepEqual(dead.noteErrors, []);
-    // Все 14 сервисов production-стека охвачены, merge-якоря и overlay развёрнуты.
+    // Все 16 сервисов production-стека охвачены, merge-якоря и overlay развёрнуты.
     assert.deepEqual(Object.keys(services).sort(), Object.keys(checked.services).sort());
-    assert.equal(Object.keys(services).length, 14);
+    assert.equal(Object.keys(services).length, 16);
     const totalEnv = Object.values(services).reduce((sum, service) => sum + Object.keys(service.env).length, 0);
     assert.ok(totalEnv >= 80, `ожидалось не менее 80 env, получено ${totalEnv}`);
     // Production-контракт required env (D2) закрыт: 0 missing (code→compose), 0 phantom, 0 noteErrors.
@@ -158,12 +158,16 @@ test('dead-env в production overlay (chat-storage/web-restore) ловится �
     assert.deepEqual(dead.dead, [{ service: 'catalog-service', env: 'CHAT_S3_FAKE_REGION' }]);
 });
 
-test('расхождение модели с compose (mem/cpus/pids, secrets, ports) указывается как service.field', async (t) => {
+test('расхождение модели с compose (mem/cpus/pids/user, secrets, ports) указывается как service.field', async (t) => {
     const f = await fixture(t, {
         mutateModel: (model) => {
             model.services['catalog-service'].memLimit = '1g';
             model.services['skills-service'].cpus = 2;
             model.services['feature-flags-service'].pidsLimit = 256;
+            // AD-OP-6 (entry 2): user/pids — поля ресурсной таблицы, drift по ним — как по любым другим.
+            model.services.postgres.user = '0';
+            model.services['api-gateway'].user = '0';
+            model.services.postgres.pidsLimit = null;
             model.services.postgres.secrets = [];
             model.services.frontend.ports = [{ target: 8080, published: 81, hostIp: null, protocol: null }];
             model.services['model-runtime'].capDrop = [];
@@ -173,11 +177,14 @@ test('расхождение модели с compose (mem/cpus/pids, secrets, po
     assert.deepEqual(
         drift.map((entry) => `${entry.service}.${entry.field}`).sort(),
         [
+            'api-gateway.user',
             'catalog-service.memLimit',
             'feature-flags-service.pidsLimit',
             'frontend.ports',
             'model-runtime.capDrop',
+            'postgres.pidsLimit',
             'postgres.secrets',
+            'postgres.user',
             'skills-service.cpus',
         ].sort(),
     );
@@ -527,9 +534,18 @@ test('AD-4: api-gateway hardening — pids_limit + cap_drop в compose и мод
     // AD-4 uid 1000 — либо явный useradd, либо встроенный node-пользователь официального
     // node-образа (uid/gid 1000, зафиксирован для node:*-bookworm; groupadd --gid 1000 на
     // этом базовом образе падает «GID already exists» — см. комментарий в Dockerfile).
+    // AD-OP-6: допустим также USER $SERVICE_USER при ARG SERVICE_USER=node / ARG SERVICE_UID=1000
+    // и build-time-гаранте id -u "$SERVICE_USER" | grep -qx "$SERVICE_UID" (единый паттерн всех 7
+    // app-образов, закреплён ещё и в scripts/test/non-root-user-images.test.mjs).
+    const argUidGuard =
+        /ARG SERVICE_USER=node\b/.test(dockerfile) &&
+        /ARG SERVICE_UID=1000\b/.test(dockerfile) &&
+        /id -u "\$SERVICE_USER" \| grep -qx "\$SERVICE_UID"/.test(dockerfile);
     assert.ok(
-        /useradd[^|]*--uid\s+1000\b/.test(dockerfile) || active === 'node',
-        'non-root пользователь обязан работать под uid 1000: явный useradd --uid 1000 либо встроенный node-пользователь node-образа',
+        /useradd[^|]*--uid\s+1000\b/.test(dockerfile) ||
+            active === 'node' ||
+            (active === '$SERVICE_USER' && argUidGuard),
+        'non-root пользователь обязан работать под uid 1000: явный useradd --uid 1000, встроенный node-пользователь node-образа либо USER $SERVICE_USER с ARG SERVICE_USER=node / SERVICE_UID=1000 и uid-гарантом',
     );
     assert.match(dockerfile, /chown[^|]*\/app/, 'каталог /app обязан передаваться в owner non-root пользователя');
     assert.match(

@@ -10,7 +10,10 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 // Entry 2.9: +deadline-ladders.mjs (tool-import/model-chat лестницы требуют его в retained-closure) = 181.
 // Мерж 2.11: +runtime/contract-version.{cjs,d.cts} (require из runtime-artifacts.cjs в retained-closure) = 183.
 // Story 12.2: +see-image.mjs и компонент opencode-see-image (13 файлов) = 197.
-export const PREPARED_SOURCE_MAX_FILES = 197;
+// Story res-obs/3: +quota-guard.{cjs,d.cts} (AD-D4 quota enforcement, общий для rag-sync/skills/catalog) = 199.
+// Story 6.6 (epic-res-obs): +logging.cjs/.d.cts + request-context.cjs/.d.cts (AD-O1/O2) = 203.
+// Story 6.10 (epic-res-obs, AD-O5): +crash-handler.cjs/.d.cts (crash-политика 6 сервисов) = 205.
+export const PREPARED_SOURCE_MAX_FILES = 205;
 /** Public build inputs only. Adding a producer/helper requires deliberately extending this retained source set. */
 export const PREPARED_SOURCE_INPUTS = Object.freeze(
     [
@@ -158,6 +161,8 @@ export const PREPARED_SOURCE_INPUTS = Object.freeze(
         'services/catalog-service/src/publication/publication-validation.ts',
         'services/shared/tool-supply-paths.cjs',
         'services/shared/tool-supply-paths.d.cts',
+        'services/shared/quota-guard.cjs',
+        'services/shared/quota-guard.d.cts',
         'services/shared/deadline-ladders.mjs',
         'services/shared/tool-import-deadline.cjs',
         'services/shared/skill-source.mjs',
@@ -201,6 +206,14 @@ export const PREPARED_SOURCE_INPUTS = Object.freeze(
                 'v2.ts',
             ].map((name) => 'source/' + name),
         ].map((name) => 'catalog-source/components/opencode-see-image/' + name),
+        // Story 6.6 (epic-res-obs, AD-O1/O2): единая лог-схема + correlation id (runtime 6 сервисов).
+        'services/shared/logging.cjs',
+        'services/shared/logging.d.cts',
+        'services/shared/request-context.cjs',
+        'services/shared/request-context.d.cts',
+        // Story 6.10 (epic-res-obs, AD-O5): crash-политика (import из main.ts 6 сервисов).
+        'services/shared/crash-handler.cjs',
+        'services/shared/crash-handler.d.cts',
         ...[
             'SOURCE.json',
             'NOTICE.md',

@@ -1,4 +1,7 @@
 import { CATCH_ALL_PATH, CATCH_ALL_ROW, matchPolicy } from './route-policy';
+import { createLogger } from '../../../shared/logging.cjs';
+
+const log = createLogger('api-gateway');
 
 /**
  * AD-19 (entry 10): shadowing-диагностика. Таблица entry 8 (route-policy.ts) читается
@@ -10,19 +13,18 @@ import { CATCH_ALL_PATH, CATCH_ALL_ROW, matchPolicy } from './route-policy';
  * фиксированный body без internal-деталей (AD-19).
  *
  * Инцидент — только если входящий URL есть РЕГИСТРИРОВАННЫЙ вариант явного роута
- * (фикс false positive 2.13 K3.1): OQ3-нормализация matchPolicy (/api/health → /health)
+ * (фикс false positive 2.13 K3.1): OQ3-нормализация matchPolicy (/api/ready → /ready)
  * матчит канонический паттерн, но не означает, что у роута существует /api/-URL-вариант.
  * /api/-вариант зарегистрирован только у контроллеров с /api/-префиксом:
  *  - /bridge/* — BridgeController @Controller(['bridge', 'api/bridge']) (двойной префикс);
  *  - /mcp-host/* — McpHostController @Controller('api/mcp-host').
- * AppController (/health, /ready, /ready/dependencies), /internal/* и postCreate
- * (/docs, /socket.io) /api/-варианта не имеют: входящий /api/health и т.п. — легитимная
+ * AppController (/ready, /ready/dependencies), /internal/* и postCreate
+ * (/docs, /socket.io) /api/-варианта не имеют: входящий /api/ready и т.п. — легитимная
  * зона catch-all (pre-entry 10: проксирование в catalog), а не routing-инцидент.
  */
 const EXPECTED_CONTROLLERS: Record<string, string> = {
     '/ready': 'AppController.ready',
     '/ready/dependencies': 'AppController.dependencies',
-    '/health': 'AppController.health',
     '/bridge/config': 'BridgeController.configuration',
     '/bridge/install.sh': 'BridgeController.installScript',
     '/bridge/connect.sh': 'BridgeController.connectScript',
@@ -61,8 +63,11 @@ export function shadowingIncident(method: string, path: string): string | undefi
     if (row.kind !== 'route' || row === CATCH_ALL_ROW) return undefined;
     if (!API_VARIANT_PREFIXES.some((prefix) => row.path.startsWith(prefix))) return undefined;
     const expected = EXPECTED_CONTROLLERS[row.path] ?? `нет записи для ${row.path}`;
-    console.error(
-        `[api-gateway] shadowing: route=${String(method || 'GET').toUpperCase()} ${path} pattern=${CATCH_ALL_PATH} expected=${expected}`,
-    );
+    log.error('shadowing incident', {
+        route: String(method || 'GET').toUpperCase(),
+        path,
+        pattern: CATCH_ALL_PATH,
+        expected,
+    });
     return expected;
 }

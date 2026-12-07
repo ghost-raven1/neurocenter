@@ -4350,8 +4350,8 @@
     },
     {
       "path": "producer.json",
-      "sha256": "fbfc421fc9c37d6930762b46fcbb12057b3623e2a9e5e3780acbf3de10d7df22",
-      "bytes": 35544
+      "sha256": "127a1e48cf1357a44e6a06a7f014e9f086d44bd85322e4a35437e5db01473ec9",
+      "bytes": 36884
     },
     {
       "path": "recipes/mcp-filesystem.json",

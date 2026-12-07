@@ -1,6 +1,7 @@
 'use strict';
 const { timingSafeEqual } = require('node:crypto');
 const { renderCapacityMetrics } = require('./capacity.cjs');
+const { renderQuotaMetrics } = require('./quota-guard.cjs');
 const { renderMaintenanceMetrics } = require('./maintenance-metrics.cjs');
 
 const buckets = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
@@ -14,10 +15,26 @@ const services = new Set([
     'feature-flags-service',
 ]);
 
+/**
+ * Счётчики отказов аутентификации (leading-индикатор: рост до 5xx). Ключ — только
+ * фиксированное label-пространство `service` (AD-O3): причина не попадает в метрику
+ * (диагностика — лог по requestId + error-store), чтобы не раскрывать её и не плодить
+ * кардинальность (AD-O8).
+ */
+const authFailures = new Map();
+
+/**
+ * Счётчики error-событий (AD-O5): ключ `${service}|${level}`, фиксированное
+ * label-пространство service + level (error|critical) — как у auth-failures.
+ * Инкремент — crash-handler и явные report-точки; рендер — для алерта
+ * crash-loop (entry 13: rate(critical)).
+ */
+const errorEvents = new Map();
+
 /** Фиксированные группы исключают почту, ID проектов, коды OAuth и произвольные URL из меток. */
 function group(url) {
     const pathname = String(url || '').split('?')[0];
-    if (pathname === '/health' || pathname === '/ready') {
+    if (pathname === '/ready') {
         return pathname.slice(1);
     }
     if (pathname === '/api' || pathname.startsWith('/api/')) {
@@ -57,6 +74,9 @@ function createObservability({
     const requests = new Map();
     const durations = new Map();
     let active = 0;
+    const recordAuthFailure = () => {
+        authFailures.set(service, (authFailures.get(service) || 0) + 1);
+    };
     const middleware = (req, res, next) => {
         if (String(req.url || '').split('?')[0] === '/metrics') {
             res.setHeader('Cache-Control', 'no-store');
@@ -141,13 +161,50 @@ function createObservability({
                 `${name}{${common}} ${value}`,
             );
         }
+        lines.push(
+            '# HELP neurocenter_auth_failures_total Отказы аутентификации (до появления 5xx).',
+            '# TYPE neurocenter_auth_failures_total counter',
+            `neurocenter_auth_failures_total{${common}} ${authFailures.get(service) || 0}`,
+        );
+        lines.push(
+            '# HELP neurocenter_error_events_total События error-store (crash-политика AD-O5 + явные отчёты).',
+            '# TYPE neurocenter_error_events_total counter',
+        );
+        for (const level of ['error', 'critical']) {
+            lines.push(
+                `neurocenter_error_events_total{${common},level="${level}"} ${
+                    errorEvents.get(service + '|' + level) || 0
+                }`,
+            );
+        }
         lines.push(renderCapacityMetrics());
+        lines.push(renderQuotaMetrics());
         if (service === 'catalog-service') {
             lines.push(renderMaintenanceMetrics());
         }
         return lines.join('\n') + '\n';
     }
-    return { middleware, render };
+    return { middleware, render, recordAuthFailure };
 }
 
-module.exports = { createObservability };
+/** Общий доступ к счётчику отказов auth для сервисов без ссылки на экземпляр наблюдаемости. */
+function recordAuthFailure(service) {
+    if (!services.has(service)) {
+        return;
+    }
+    authFailures.set(service, (authFailures.get(service) || 0) + 1);
+}
+
+/** Общий доступ к счётчику error-событий (crash-handler; AD-O5). */
+function recordErrorEvent(service, level) {
+    if (!services.has(service)) {
+        return;
+    }
+    if (level !== 'error' && level !== 'critical') {
+        throw new TypeError('recordErrorEvent: level — только "error" или "critical".');
+    }
+    const key = service + '|' + level;
+    errorEvents.set(key, (errorEvents.get(key) || 0) + 1);
+}
+
+module.exports = { createObservability, recordAuthFailure, recordErrorEvent };

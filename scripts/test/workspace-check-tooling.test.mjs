@@ -13,9 +13,7 @@ import { validateOutput } from '../dev-mcp/output-validation.mjs';
 
 const source = fileURLToPath(new URL('../workspace/', import.meta.url));
 const gate = 'Инструменты разработки: локальные контракты';
-const expectedFiles = JSON.parse(
-    fsSync.readFileSync(path.join(source, 'check-tooling-tests.json'), 'utf8'),
-).sort();
+const expectedFiles = JSON.parse(fsSync.readFileSync(path.join(source, 'check-tooling-tests.json'), 'utf8')).sort();
 const exists = (file) =>
     fs.access(file).then(
         () => true,
@@ -343,24 +341,20 @@ test('summary rejects a tooling gate without its explicit scope or with a substi
     }
 });
 
-
-  test('tooling list stays the single source: expectedFiles derives from JSON and respects the safety ceiling', async () => {
-      const manifest = JSON.parse(
-          fsSync.readFileSync(path.join(source, 'check-tooling-tests.json'), 'utf8'),
-      );
-      assert.equal(Array.isArray(manifest), true);
-      assert.ok(manifest.length > 0, 'tooling-список не пуст');
-      // Единственный источник: hardcoded expectedFiles больше нет — оно равно JSON.
-      assert.deepEqual(expectedFiles, [...manifest].sort());
-      // Предел — это safety-рубеж против неограниченного роста, а не «текущий счётчик».
-      assert.ok(
-          manifest.length <= TOOLING_TESTS_MAX,
-          `tooling-список (${manifest.length}) превышает safety-предел TOOLING_TESTS_MAX=${TOOLING_TESTS_MAX}: рост — только осознанно`,
-      );
-      // Каждый путь — обычный тест-файл, без дублей (симметрично инварианту check-plan.mjs).
-      assert.equal(new Set(manifest).size, manifest.length);
-      for (const file of manifest) {
-          assert.match(file, /^scripts\/(?:test|agent-kit\/test)\/[a-z0-9-]+\.test\.mjs$/);
-      }
-  });
-
+test('tooling list stays the single source: expectedFiles derives from JSON and respects the safety ceiling', async () => {
+    const manifest = JSON.parse(fsSync.readFileSync(path.join(source, 'check-tooling-tests.json'), 'utf8'));
+    assert.equal(Array.isArray(manifest), true);
+    assert.ok(manifest.length > 0, 'tooling-список не пуст');
+    // Единственный источник: hardcoded expectedFiles больше нет — оно равно JSON.
+    assert.deepEqual(expectedFiles, [...manifest].sort());
+    // Предел — это safety-рубеж против неограниченного роста, а не «текущий счётчик».
+    assert.ok(
+        manifest.length <= TOOLING_TESTS_MAX,
+        `tooling-список (${manifest.length}) превышает safety-предел TOOLING_TESTS_MAX=${TOOLING_TESTS_MAX}: рост — только осознанно`,
+    );
+    // Каждый путь — обычный тест-файл, без дублей (симметрично инварианту check-plan.mjs).
+    assert.equal(new Set(manifest).size, manifest.length);
+    for (const file of manifest) {
+        assert.match(file, /^scripts\/(?:test|agent-kit\/test)\/[a-z0-9-]+\.test\.mjs$/);
+    }
+});
