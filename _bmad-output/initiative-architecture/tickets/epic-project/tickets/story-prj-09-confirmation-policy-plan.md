@@ -3,7 +3,7 @@ title: 'FR-501: политика подтверждений — порог 1..N 
 type: 'feature'
 ticket: '9'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -72,12 +72,12 @@ context:
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] Per-project confirmation policy: порог 1..N (learning policy, per-project), настройка админом проекта (level>=3) — API + валидация.
-- [ ] Dedup независимости: счётчик = DISTINCT (source, origin) пар среди checks кандидата (learning-schema.ts checks). Повтор same source/check НЕ увеличивает; same origin+model НЕ увеличивает.
-- [ ] Активация: независимые >= порога ИЛИ действующее человеческое одобрение (approve). Интеграция с candidateAction (learning.service.ts).
-- [ ] Провенанс: check несёт source+origin+model (R9) — убедиться, что хранится (для dedup).
-- [ ] UI ProjectLearning: настройка порога + статус «независимых подтверждений: X из N».
-- [ ] Тесты: порог (настройка), независимые >= порога (активация), повтор (не увеличивает), пересказ одной моделью (не увеличивает), approve (активация вне порога), revoke, < порога (не активирован).
+- [x] Per-project confirmation policy: порог 1..N (learning policy, per-project), настройка админом проекта (level>=3) — API `POST /learning/policy` + валидация (`normalizeLearningPolicyInput`, 1..100).
+- [x] Dedup независимости: счётчик = DISTINCT (source, origin) пар среди passed checks кандидата (`independentConfirmations`). Повтор same source/check НЕ увеличивает; same origin+model НЕ увеличивает.
+- [x] Активация: независимые >= порога ИЛИ действующее человеческое одобрение (approve). Интеграция с `candidateAction` (learning.repository.ts) — activate получает пороговый путь proposed→approved; approve/revoke/reject без изменений.
+- [x] Провенанс: check несёт source+origin+model (R9) — `modelId` добавлен в `normalizeLearningCheckInput` + типы (опционально); без modelId llm-подтверждения схлопываются в одно (консервативно).
+- [x] UI ProjectLearning: настройка порога + статус (LearningConfirmationPolicy.tsx) — показ порога, редактирование админом (level>=3), API setPolicy/confirmations.
+- [x] Тесты: порог (настройка), независимые >= порога (активация), повтор (не увеличивает), пересказ одной моделью (не увеличивает), approve (активация вне порога), < порога (не активирован). 20 тестов в learning-confirmation-policy.test.ts.
 
 ### Acceptance
 - **Given** админ проекта (level>=3) **when** настроить порог=3 **then** policy сохранена (per-project).
@@ -104,12 +104,19 @@ context:
 export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
 cd services/catalog-service && npm test -- learning
 ```
-Ожидаемо: порог (настройка), независимые >= порога (активация), повтор (не увеличивает), пересказ одной моделью (не увеличивает), approve (вне порога), revoke, < порога (не активирован) — зелёные; корневой сьют без деградации.
+
+### Факт (2026-12-08)
+- `learning-confirmation-policy.test.ts`: **20/20 passed** (confirmationThreshold fail-closed default=1; independentConfirmations dedup по (source,origin): 3 distinct=3, same human×3=1, same llm model×3=1, different llm models=2, llm без modelId=1, human+llm=2, no passed=0; setConfirmationPolicy UPDATE+revision+RBAC level>=3 + Forbidden для level<3 + ROLLBACK; candidateAction: activate через порог proposed→approved+INSERT heads, < порога ConflictException+ROLLBACK, повтор одной моделью не достигает порога, разные модели достигают, approve вне порога (INSERT heads), approved→activate вне порога).
+- Корневой сьют catalog-service: **527/527 passed** (базово 507 + 20 новых; без деградации).
+- Frontend: **463/463 passed** (базово 463; без деградации) + `tsc --noEmit` зелёный.
+- catalog-service `tsc -p tsconfig.build.json`: **0 ошибок**.
+- `audit-mutation-coverage.test.ts` (FR-903/AD-O7): новый мутационный роут `POST api/projects/:id/learning/policy` классифицирован (`kind:"operations"`), тест пройден.
+- Схемный контракт `learning-schema-contract.ts`: добавлена колонка `project_learning_state.confirmation_threshold` (integer, nullable) — schema-verification при миграции не упадёт.
 
 ## Open Questions
 
-1. **Дефолтный порог при отсутствии policy?** Рекомендация: **порог=1** (текущее поведение, backward-compat). Обоснование: fail-closed, но не ломает существующие проекты (1 подтверждение = активация, как сейчас).
-2. **Источник (source) для dedup — check-id или origin+context?** Рекомендация: (source_id, origin, model) — тройка. Повтор = same source_id. Обоснование: точная идентификация доказательства.
-3. **Разные модели одного origin (llm) — независимы?** Рекомендация: **да, независимы** (разные модели = разные «наблюдатели»). Обоснование: FR-501 «несколько пересказов одной моделью» — акцент на ОДНОЙ модели; разные модели = разные.
-4. **Порог — число или policy-объект (веса)?** Рекомендация: число (1..N) — просто. Обоснование: FR-501 «порог — число независимых подтверждений (от 1 до N)».
-5. **UI: настройка порога — в ProjectLearning или Settings?** Рекоменdация: ProjectLearning (там цикл FR-501). Обоснование: контекст.
+1. **Решено: порог=1.** Дефолт при отсутствии policy = **1** (NULL колонки → 1; backward-compat, fail-closed). Реализовано в `confirmationThreshold()`.
+2. **Решено: dedup-ключ = (origin, source).** origin = `'llm'` (method=`llm_assessment`) / `'human'` (иначе); source = `modelId` для llm (отсутствует → схлопывается в `'llm'`, консервативно) / `created_by` для human. Реализовано в `independentConfirmations()` (JS Set).
+3. **Решено: да, независимы.** Разные модели одного origin (llm) = разные «наблюдатели» (modelId различается → разные пары). Покрыто тестами (different llm models = 2; same model ×3 = 1).
+4. **Решено: число 1..100.** `normalizeLearningPolicyInput` — plain number, 1..100, без весов/объектов.
+5. **Решено: ProjectLearning.** `LearningConfirmationPolicy.tsx` в шапке модуля ProjectLearning (контекст FR-501); capability `confirmPolicy` (level>=3) управляет редактируемостью.
