@@ -6,7 +6,7 @@ import { authInit, authLogout, authSwitchRole } from '../../../features/UserBloc
 import { signOut } from '../../../features/UserBlock/redux/reducers';
 import type { IAuthMe } from '../../../core/interfaces';
 import type { IProjectListParams } from '../../../core/api/interfaces';
-import { fetchProject, fetchProjects } from './actions';
+import { fetchProject, fetchProjects, updateProjectState } from './actions';
 
 const initialState: IProjectsState = {
     list: [],
@@ -149,6 +149,18 @@ const projectsSlice = createSlice({
                 state.selectedLoading = false;
                 state.selectedRequestId = null;
                 state.selectedError = error;
+            })
+            .addCase(updateProjectState.fulfilled, (state, action) => {
+                const payload = action.payload;
+                if (
+                    state.selected &&
+                    (state.selected.id === payload.id || state.selected.name === payload.id)
+                ) {
+                    state.selected = payload;
+                }
+                state.list = state.list.map((p) =>
+                    p.id === payload.id ? { ...p, state: payload.state } : p,
+                );
             })
             .addCase(authInit.rejected, (state, action) => {
                 if (state.authRequestId === action.meta.requestId) {

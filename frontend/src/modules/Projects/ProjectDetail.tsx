@@ -15,18 +15,18 @@ import {
     Tabs,
     Typography,
 } from 'antd';
-import { FC, useEffect, useRef } from 'react';
+import { FC, useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useAppDispatch } from '../../core/hooks';
 import { useHistory, useLocation, useParams } from 'react-router-dom';
-import StatusTag from '../../common/components/StatusTag';
+import StatusTag, { CStatusTag } from '../../common/components/StatusTag';
 import { formatDate } from '../../common/utils/format';
 import bffApi from '../../core/api/bff';
 import type { TProjectState } from '../../core/api/interfaces';
 import { baseRoutes } from '../../core/baseRoutes';
 import { TRootState } from '../../store';
 import Store from '../Store/Store';
-import { fetchProject } from './redux/actions';
+import { fetchProject, updateProjectState } from './redux/actions';
 import { clearSelected } from './redux/reducers';
 import ProjectBackups from './components/ProjectBackups';
 import RagQuotaPanel from './features/RagQuota/RagQuotaPanel';
@@ -61,6 +61,19 @@ const PROJECT_TAB_KEYS: string[] = [
 ];
 
 /**
+ * Переходы жизненного цикла проекта (FR-103): из текущего состояния — доступные целевые.
+ * ACTIVE → архив/блокировка; ARCHIVED → восстановление; LOCKED → разблокировка (recovery, NFR-3).
+ */
+const PROJECT_STATE_TRANSITIONS: Record<TProjectState, { to: TProjectState; label: string }[]> = {
+    ACTIVE: [
+        { to: 'ARCHIVED', label: 'Архивировать' },
+        { to: 'LOCKED', label: 'Заблокировать' },
+    ],
+    ARCHIVED: [{ to: 'ACTIVE', label: 'Восстановить' }],
+    LOCKED: [{ to: 'ACTIVE', label: 'Разблокировать' }],
+};
+
+/**
  * Экран карточки проекта с вкладками (Обзор, RAG-индекс, Версии, Скиллы, MCP/Плагины, Передачи, Квоты, Аудит).
  *
  * @component
@@ -68,6 +81,7 @@ const PROJECT_TAB_KEYS: string[] = [
  */
 const ProjectDetail: FC = () => {
     const dispatch = useAppDispatch();
+    const [stateSaving, setStateSaving] = useState(false);
     const history = useHistory();
     const location = useLocation();
     const screens = Grid.useBreakpoint();
@@ -145,6 +159,39 @@ const ProjectDetail: FC = () => {
         }
     };
     const loadError = selectedId === projectId ? selectedError : null;
+
+    /** Смена состояния проекта (FR-103): подтверждение + PATCH + actionable-ошибка (NFR-3). */
+    const changeProjectState = (to: TProjectState): void => {
+        if (!selected) return;
+        const targetLabel = CStatusTag.T_STATUS_LABEL[to] ?? to;
+        Modal.confirm({
+            title: `Сменить состояние проекта «${selected.name}» на «${targetLabel}»?`,
+            content:
+                to === 'LOCKED'
+                    ? 'Заблокированный проект недоступен для изменений до разблокировки.'
+                    : to === 'ARCHIVED'
+                      ? 'Архивный проект сохраняется, но выносится из активного использования.'
+                      : 'Проект вернётся в активное состояние.',
+            okText: 'Подтвердить',
+            cancelText: 'Отмена',
+            onOk: () => {
+                void (async () => {
+                    setStateSaving(true);
+                    const result = await dispatch(
+                        updateProjectState({ projectId: selected.id, state: to }),
+                    );
+                    setStateSaving(false);
+                    if (updateProjectState.rejected.match(result)) {
+                        message.error(
+                            result.payload?.message ?? 'Не удалось сменить состояние проекта.',
+                        );
+                    } else {
+                        message.success(`Состояние проекта изменено: ${targetLabel}.`);
+                    }
+                })();
+            },
+        });
+    };
 
     if (!selected || (selected.id !== projectId && selected.name !== projectId)) {
         if (loadError) {
@@ -322,9 +369,22 @@ const ProjectDetail: FC = () => {
                 description="Инструменты, знания и участники проекта."
                 actions={
                     projectRoleLevel(user, selected.id) >= 3 && (
-                        <Button danger onClick={confirmDeleteProject}>
-                            Удалить проект
-                        </Button>
+                        <Space>
+                            {PROJECT_STATE_TRANSITIONS[selected.state as TProjectState]?.map(
+                                (transition) => (
+                                    <Button
+                                        key={transition.to}
+                                        loading={stateSaving}
+                                        onClick={() => changeProjectState(transition.to)}
+                                    >
+                                        {transition.label}
+                                    </Button>
+                                ),
+                            )}
+                            <Button danger onClick={confirmDeleteProject}>
+                                Удалить проект
+                            </Button>
+                        </Space>
                     )
                 }
             />

@@ -3,7 +3,13 @@ import { createAsyncThunk } from '@reduxjs/toolkit';
 import { isAxiosError } from 'axios';
 
 import bffApi from '../../../core/api/bff';
-import type { IPage, IProjectDetail, IProjectListParams, IProjectSummary } from '../../../core/api/interfaces';
+import type {
+    IPage,
+    IProjectDetail,
+    IProjectListParams,
+    IProjectSummary,
+    TProjectState,
+} from '../../../core/api/interfaces';
 import type { IProjectLoadError } from '../interfaces';
 
 /**
@@ -70,3 +76,31 @@ export const createProject = createAsyncThunk(
         }
     },
 );
+
+/**
+ * Сменить состояние проекта (жизненный цикл FR-103): ACTIVE/ARCHIVED/LOCKED.
+ *
+ * PATCH /api/projects/:id { state }. Actionable-ошибки (NFR-3): 403 — причина + следующий шаг.
+ *
+ * @param {object} payload - projectId + целевое состояние
+ */
+export const updateProjectState = createAsyncThunk<
+    IProjectDetail,
+    { projectId: string; state: TProjectState },
+    { rejectValue: IProjectLoadError }
+>('projects/updateProjectState', async ({ projectId, state }, { rejectWithValue }) => {
+    try {
+        return await bffApi.updateProject(projectId, { state });
+    } catch (error) {
+        const status = isAxiosError(error) ? (error.response?.status ?? null) : null;
+        const message =
+            status === 403
+                ? 'Недостаточно прав: для смены состояния проекта нужна роль project-admin или main-admin. Попросите администратора проекта выполнить это действие.'
+                : status === 404
+                  ? 'Проект не найден или был удалён.'
+                  : status === null
+                    ? 'Не удалось связаться с сервером. Проверьте соединение и повторите.'
+                    : 'Сервер не смог сменить состояние проекта. Попробуйте ещё раз.';
+        return rejectWithValue({ status, message });
+    }
+});
