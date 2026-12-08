@@ -1,5 +1,5 @@
 import { FeatureButton, useFeatureAvailability } from '../FeatureFlags/FeatureAvailability';
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space } from 'antd';
+import { Alert, AutoComplete, Button, Form, Input, InputNumber, Modal, Select, Space } from 'antd';
 import { useRef, useState } from 'react';
 import { errorMessage } from '../../common/utils/errorMessage';
 import { useAuthRequestOwner } from '../UserBlock/hooks/useAuthRequestOwner';
@@ -161,12 +161,24 @@ export function ModelEditModal({ model, connectApi = false, onClose, onSaved }: 
                 {(!model || remote) && (
                     <>
                         {!model && (
-                            <Form.Item name="capability" label="Назначение" rules={[{ required: true }]}>
-                                <Select
+                            <Form.Item
+                                name="capability"
+                                label="Назначение"
+                                rules={[
+                                    { required: true },
+                                    {
+                                        pattern: /^[a-z][a-z0-9-]{0,31}$/,
+                                        message:
+                                            'Capability — slug из строчных букв, цифр и дефиса, начинается с буквы, до 32 символов.',
+                                    },
+                                ]}
+                            >
+                                <AutoComplete
                                     options={Object.entries(modelCapabilityLabels).map(([value, label]) => ({
                                         value,
                                         label,
                                     }))}
+                                    placeholder="chat, embedding, vision, rerank… (или свой slug)"
                                 />
                             </Form.Item>
                         )}

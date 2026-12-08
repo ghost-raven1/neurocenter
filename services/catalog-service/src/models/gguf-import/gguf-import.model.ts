@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import type { IGgufImportIntent, IGgufImportReceipt, IGgufMetadata } from '../../../../shared/gguf-import';
 import type { IGgufImportPolicy } from '../../../../shared/gguf-import-policy.cjs';
 import { uploadId } from '../../source-upload/source-upload.model';
+import { isCapabilitySlug } from '../model.interfaces';
 import { validateModelCreate } from '../model-validation';
 
 export { uploadId as ggufImportId };
@@ -76,8 +77,10 @@ export function ggufAcceptance(raw: unknown, id: string) {
     const input = raw as Record<string, unknown>;
     if (
         Object.keys(input).some((key) => !['name', 'description', 'capability', 'model'].includes(key)) ||
-        !['chat', 'embedding'].includes(String(input.capability))
+        !isCapabilitySlug(input.capability)
     )
-        throw new BadRequestException('GGUF импорт поддерживает chat и embedding.');
+        throw new BadRequestException(
+            'Укажите корректный capability (slug из строчных букв, цифр и дефиса, начинается с буквы, не длиннее 32).',
+        );
     return validateModelCreate({ ...input, runtime: 'ollama', model: input.model ?? `imported-${id}:v1` });
 }

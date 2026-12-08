@@ -169,19 +169,26 @@ export class ModelsRepository {
             this.assertRevision(current, body.expectedRevision);
             const name = body.name ?? current.name;
             const description = body.description ?? current.description;
+            const capability = body.capability ?? current.capability;
+            const capabilityChanged = capability !== current.capability;
             const technical =
                 body.model !== undefined || body.modelVersion !== undefined || body.dimension !== undefined;
             if (technical && current.runtime === 'ollama')
                 throw new ConflictException('Для другой версии управляемой модели импортируйте новую поставку.');
+            // dimension валидна только для embedding; смена capability вне embedding очищает её.
+            const dimension =
+                capability === 'embedding'
+                    ? (body.dimension === undefined ? current.dimension : body.dimension)
+                    : null;
             const next = technical
                 ? validateModelCreate({
                       name,
                       description,
                       runtime: current.runtime,
-                      capability: current.capability,
+                      capability,
                       model: body.model ?? current.model,
                       modelVersion: body.modelVersion ?? current.modelVersion,
-                      dimension: body.dimension === undefined ? current.dimension : body.dimension,
+                      dimension,
                   })
                 : null;
             const identityChanged =
@@ -189,7 +196,12 @@ export class ModelsRepository {
                 (next.model !== current.model ||
                     next.modelVersion !== current.modelVersion ||
                     next.dimension !== current.dimension);
-            if (name === current.name && description === current.description && !identityChanged) {
+            if (
+                name === current.name &&
+                description === current.description &&
+                !capabilityChanged &&
+                !identityChanged
+            ) {
                 return current;
             }
             await this.lockName(client, name);
@@ -197,14 +209,13 @@ export class ModelsRepository {
             const descriptor = {
                 ...result.rows[0].descriptor,
                 description,
+                capability,
+                dimension,
                 ...(identityChanged
-                    ? {
-                          model: next!.model,
-                          modelVersion: next!.modelVersion,
-                          dimension: next!.dimension,
-                          verificationSha256: null,
-                      }
-                    : {}),
+                    ? { model: next!.model, modelVersion: next!.modelVersion, verificationSha256: null }
+                    : capabilityChanged
+                      ? { verificationSha256: null }
+                      : {}),
             };
             const revision = await nextModelRevision(client, id, current.revision);
             const updated = await client.query<IModelRow>(

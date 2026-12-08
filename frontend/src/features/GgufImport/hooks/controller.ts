@@ -29,7 +29,7 @@ export interface IGgufImportState {
     notified: boolean;
     name: string;
     description: string;
-    capability: 'chat' | 'embedding';
+    capability: string;
     acceptLocked: boolean;
 }
 export const initialGgufImport = (): IGgufImportState => ({
@@ -337,7 +337,7 @@ export function createGgufImportController(deps: IDependencies) {
         change: (field: 'name' | 'description' | 'capability', value: string) => {
             if (!ready() || request || state.acceptLocked) return;
             if (field === 'capability') {
-                if (value === 'chat' || value === 'embedding') update({ capability: value });
+                if (/^[a-z][a-z0-9-]{0,31}$/.test(value)) update({ capability: value });
             } else {
                 if (field === 'name') nameEdited = true;
                 update({ [field]: value });

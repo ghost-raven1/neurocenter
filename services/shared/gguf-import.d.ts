@@ -33,7 +33,8 @@ export interface IGgufImportReceipt extends IGgufImportIntent {
 export interface IGgufImportAccept {
     name: string;
     description?: string;
-    capability: 'chat' | 'embedding';
+    /** FR-608: открытый slug (закрытый whitelist платформой не заводится). */
+    capability: string;
     model?: string;
 }
 import type { IGgufImportPolicy } from './gguf-import-policy.cjs';

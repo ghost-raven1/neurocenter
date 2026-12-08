@@ -96,8 +96,11 @@ export class DeviceCodexService {
         body: Record<string, unknown>,
         signal?: AbortSignal,
     ): Promise<Record<string, unknown>> {
-        if (endpoint !== 'chat' || model.capability === 'embedding')
-            throw new BadRequestException('Codex на компьютере не поддерживает embedding.');
+        const capability = model.capability;
+        if (endpoint !== 'chat' || (capability !== 'chat' && capability !== 'vision'))
+            throw new BadRequestException(
+                'Codex на компьютере поддерживает только чат и изображения (endpoint chat, capability chat или vision).',
+            );
         const context = currentModelUsage();
         if (!context.actorEmail || !context.actorRole)
             throw new ForbiddenException(
@@ -107,7 +110,7 @@ export class DeviceCodexService {
         try {
             request = normalizeDeviceCodexRequest(
                 { messages: body.messages, options: body.options ?? {} },
-                model.capability,
+                capability as 'chat' | 'vision',
             );
         } catch {
             throw new BadRequestException(

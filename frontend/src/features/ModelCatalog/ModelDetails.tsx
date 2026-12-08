@@ -3,7 +3,7 @@ import { Alert, Button, Collapse, Descriptions, Modal, Space, Typography } from 
 import { useState } from 'react';
 import { ArchiveAssetButton } from '../AssetManagement/ArchiveAssetButton';
 import { modelCatalogApi } from './api';
-import { modelCapabilityLabels } from './modelCatalogState';
+import { capabilityLabel } from './modelCatalogState';
 import type { ICatalogModel } from './interfaces';
 import { ModelHosting } from './ModelHosting';
 import { ModelRateLimits } from '../ModelRateLimits/ModelRateLimits';
@@ -97,7 +97,7 @@ export function ModelDetails({
                 <Collapse.Panel key="technical" header="Технические сведения">
                     <Descriptions layout="vertical" column={1} size="small" bordered>
                         <Descriptions.Item label="Назначение">
-                            {modelCapabilityLabels[model.capability]}
+                            {capabilityLabel(model.capability)}
                         </Descriptions.Item>
                         <Descriptions.Item label="Идентификатор">
                             <Typography.Text code className="model-catalog__code">

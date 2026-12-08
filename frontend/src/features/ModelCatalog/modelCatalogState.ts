@@ -1,10 +1,18 @@
 import type { ICatalogModel, IModelCatalog, IModelHosting } from './interfaces';
 
-export const modelCapabilityLabels: Record<ICatalogModel['capability'], string> = {
+/** Справочные метки известных capability (FR-608: справочно, НЕ блокирует новый slug). */
+export const modelCapabilityLabels: Record<string, string> = {
     embedding: 'Эмбеддинги',
     vision: 'Изображения',
     chat: 'Чат',
+    multimodal: 'Мультимодальное',
+    rerank: 'Rerank',
 };
+
+/** Метка capability: известная → label, прочая → сам slug (рендер произвольного slug). */
+export function capabilityLabel(slug: string): string {
+    return modelCapabilityLabels[slug] ?? slug;
+}
 
 /** Только API-подключение имеет серверный адрес и отдельный ключ. */
 export function modelUsesApiConnection(model: ICatalogModel): boolean {
@@ -45,7 +53,8 @@ export function requireModelCatalog(value: IModelCatalog): IModelCatalog {
                 typeof model.name !== 'string' ||
                 typeof model.description !== 'string' ||
                 typeof model.model !== 'string' ||
-                !Object.prototype.hasOwnProperty.call(modelCapabilityLabels, model.capability),
+                typeof model.capability !== 'string' ||
+                model.capability.length === 0,
         ) ||
         new Set(value.items.map((model) => model.id)).size !== value.items.length
     ) {
@@ -61,7 +70,7 @@ export function filterCatalogModels(catalog: IModelCatalog, query: string, assig
         (model) =>
             (!assignedOnly || assigned.has(model.id)) &&
             (!search ||
-                `${model.name} ${model.description} ${model.model} ${modelCapabilityLabels[model.capability]}`
+                `${model.name} ${model.description} ${model.model} ${capabilityLabel(model.capability)}`
                     .toLocaleLowerCase('ru')
                     .includes(search)),
     );

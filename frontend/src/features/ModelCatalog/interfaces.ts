@@ -3,7 +3,8 @@ export interface ICatalogModel {
     id: string;
     name: string;
     description: string;
-    capability: 'embedding' | 'vision' | 'chat';
+    /** FR-608: назначение модели — открытый slug (закрытый whitelist платформой не заводится). */
+    capability: string;
     runtime: 'ollama' | 'remote-openai' | 'remote-ollama' | 'device-codex';
     model: string;
     manifestSha256: string | null;

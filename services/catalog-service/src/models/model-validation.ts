@@ -6,8 +6,8 @@ import type {
     TModelCapability,
     TModelRuntime,
 } from './model.interfaces';
+import { isCapabilitySlug } from './model.interfaces';
 
-const capabilities: readonly TModelCapability[] = ['embedding', 'vision', 'chat'];
 const modelName = /^(?:[a-z0-9_-]+\/)?[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*$/i;
 
 function record(value: unknown): Record<string, unknown> {
@@ -52,8 +52,10 @@ export function validateModelCreate(value: unknown): IValidatedModelCreate {
     if (!['ollama', 'remote-openai', 'remote-ollama', 'device-codex'].includes(String(runtime))) {
         throw new BadRequestException('Выберите управляемый Ollama или поддерживаемое подключение модели.');
     }
-    if (!capabilities.includes(body.capability as TModelCapability)) {
-        throw new BadRequestException('Выберите назначение модели: embedding, vision или chat.');
+    if (!isCapabilitySlug(body.capability)) {
+        throw new BadRequestException(
+            'Укажите назначение модели (capability) — slug из строчных букв, цифр и дефиса, начинается с буквы, не длиннее 32.',
+        );
     }
     if (runtime === 'device-codex' && body.capability === 'embedding')
         throw new BadRequestException('Codex на компьютере поддерживает чат и изображения; embedding недоступен.');
@@ -157,7 +159,19 @@ export function validateModelDescriptor(value: unknown): TModelDescriptor {
 /** Техническое изменение удалённого API проходит повторную проверку и создаёт новый immutable pin. */
 export function validateModelUpdate(value: unknown): IModelUpdate {
     const body = record(value);
-    fields(body, ['expectedRevision', 'name', 'description', 'model', 'modelVersion', 'dimension']);
+    fields(body, [
+        'expectedRevision',
+        'name',
+        'description',
+        'model',
+        'modelVersion',
+        'dimension',
+        'capability',
+    ]);
+    if (body.capability !== undefined && !isCapabilitySlug(body.capability))
+        throw new BadRequestException(
+            'Укажите назначение модели (capability) — slug из строчных букв, цифр и дефиса, начинается с буквы, не длиннее 32.',
+        );
     if (body.model !== undefined && (typeof body.model !== 'string' || !body.model.trim()))
         throw new BadRequestException('Укажите идентификатор модели API.');
     if (body.modelVersion !== undefined && (typeof body.modelVersion !== 'string' || !body.modelVersion.trim()))
@@ -175,6 +189,7 @@ export function validateModelUpdate(value: unknown): IModelUpdate {
         ...(body.model !== undefined ? { model: String(body.model) } : {}),
         ...(body.modelVersion !== undefined ? { modelVersion: String(body.modelVersion) } : {}),
         ...(body.dimension === undefined ? {} : { dimension: body.dimension as number | null }),
+        ...(body.capability !== undefined ? { capability: body.capability as TModelCapability } : {}),
     };
 }
 

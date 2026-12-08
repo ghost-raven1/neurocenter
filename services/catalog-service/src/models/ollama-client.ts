@@ -146,15 +146,28 @@ export class OllamaClient {
         if (typeof installed.digest !== 'string' || !/^[a-f0-9]{64}$/.test(installed.digest))
             throw new Error('Runtime не подтвердил SHA установленной модели.');
         const metadata = await this.request('/api/show', { model: model.model }, signal, 30000);
-        const required = model.capability === 'chat' ? 'completion' : model.capability;
-        if (!Array.isArray(metadata.capabilities) || !metadata.capabilities.includes(required))
-            throw new Error('Возможности модели не соответствуют карточке каталога.');
-        const dimension = model.capability === 'embedding' ? await this.probeEmbedding(model, signal) : null;
-        if (model.capability !== 'embedding') await this.probeChat(model, signal);
+        const capability = model.capability;
+        const probeable = capability === 'chat' || capability === 'embedding' || capability === 'vision';
+        let dimension: number | null = null;
+        let capabilityConfirmed = false;
+        if (probeable) {
+            // Содержательная проба по заявленному назначению: реальная обработка, а не ping.
+            const required = capability === 'chat' ? 'completion' : capability;
+            if (!Array.isArray(metadata.capabilities) || !metadata.capabilities.includes(required))
+                throw new Error('Возможности модели не соответствуют карточке каталога.');
+            if (capability === 'embedding') dimension = await this.probeEmbedding(model, signal);
+            else await this.probeChat(model, signal);
+            capabilityConfirmed = true;
+        } else {
+            // FR-608: capability без inference-пути у runtime (rerank, audio-*) — не провал модели,
+            // а «не подтверждена runtime-ом». Runtime подтверждает capability, если его знает.
+            capabilityConfirmed =
+                Array.isArray(metadata.capabilities) && metadata.capabilities.includes(capability);
+        }
         const after = this.entry(await this.request('/api/tags', undefined, signal), model);
         if (!after || after.digest !== installed.digest)
             throw new Error('SHA модели изменился во время проверки. Повторите проверку без замены сохранённых весов.');
-        return { manifestSha256: installed.digest, dimension };
+        return { manifestSha256: installed.digest, dimension, capabilityConfirmed };
     }
 
     /** Останавливается только выбранная модель; общие веса и соседние модели сохраняются. */

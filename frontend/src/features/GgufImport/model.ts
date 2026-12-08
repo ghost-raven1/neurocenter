@@ -112,7 +112,8 @@ export function readImportedModel(value: unknown, receipt: IGgufImportReceipt): 
         value.id !== 'model-gguf-' + receipt.id ||
         value.runtime !== 'ollama' ||
         value.source !== 'custom' ||
-        !['chat', 'embedding'].includes(String(value.capability)) ||
+        typeof value.capability !== 'string' ||
+        value.capability.length === 0 ||
         typeof value.name !== 'string' ||
         !value.name.trim() ||
         !positive(value.revision) ||
@@ -128,7 +129,9 @@ export function readImportedModel(value: unknown, receipt: IGgufImportReceipt): 
         throw Error('Карточка модели не подтверждает этот импорт. Проверьте состояние загрузки.');
     return value as unknown as ICatalogModel;
 }
-export function acceptance(name: string, description: string, capability: 'chat' | 'embedding'): IGgufImportAccept {
+export function acceptance(name: string, description: string, capability: string): IGgufImportAccept {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(capability))
+        throw Error('Capability — slug из строчных букв, цифр и дефиса, начинается с буквы, до 32 символов.');
     if (!name.trim() || name.trim().length > 128 || /[\x00-\x1f\x7f]/.test(name))
         throw Error('Введите название: от 1 до 128 символов.');
     if (description.length > 4000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(description))
