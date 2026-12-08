@@ -30,6 +30,7 @@ import { LearningHistoryDrawer } from './LearningHistoryDrawer';
 import { LearningHypothesisDetails } from './LearningHypothesisDetails';
 import { LearningHypothesisList } from './LearningHypothesisList';
 import { LearningHypothesisModal } from './LearningHypothesisModal';
+import { LearningTransferModal } from './LearningTransferModal';
 import { analysisStateLabel, learningCandidates } from './model';
 import { learningCountLabel } from './countLabels';
 import { useLearningActions } from './hooks/useLearningActions';
@@ -65,7 +66,12 @@ export function ProjectLearning({ projectId }: { projectId: string }): JSX.Eleme
     const [editor, setEditor] = useState<TEditor>(),
         [viewId, setViewId] = useState<string>(),
         [focusedCheckId, setFocusedCheckId] = useState<string>(),
-        [history, setHistory] = useState(false);
+        [history, setHistory] = useState(false),
+        [transferUnit, setTransferUnit] = useState<{
+            type: 'candidate' | 'experience';
+            id: string;
+            title: string;
+        } | null>(null);
     const [tab, setTab] = useState('hypotheses'),
         [query, setQuery] = useState('');
     useEffect(() => {
@@ -484,7 +490,17 @@ export function ProjectLearning({ projectId }: { projectId: string }): JSX.Eleme
                                 label: `Опыт · ${data.pages.experiences.total}`,
                                 children: (
                                     <>
-                                        <LearningExperienceList items={filter(data.experiences)} />
+                                        <LearningExperienceList
+                                            items={filter(data.experiences)}
+                                            canTransfer={data.capabilities.transfer}
+                                            onTransfer={(item) =>
+                                                setTransferUnit({
+                                                    type: 'experience',
+                                                    id: item.id,
+                                                    title: item.title,
+                                                })
+                                            }
+                                        />
                                         {more('experiences')}
                                     </>
                                 ),
@@ -502,7 +518,15 @@ export function ProjectLearning({ projectId }: { projectId: string }): JSX.Eleme
                                             items={filter(candidates)}
                                             canApprove={data.capabilities.approve}
                                             canRecord={data.capabilities.record}
+                                            canTransfer={data.capabilities.transfer}
                                             blocked={blocked}
+                                            onTransfer={(candidate) =>
+                                                setTransferUnit({
+                                                    type: 'candidate',
+                                                    id: candidate.id,
+                                                    title: candidate.title,
+                                                })
+                                            }
                                             onVersion={(candidate) =>
                                                 open({
                                                     kind: 'candidate',
@@ -659,6 +683,15 @@ export function ProjectLearning({ projectId }: { projectId: string }): JSX.Eleme
                     }
                 />
             )}
+            <LearningTransferModal
+                open={!!transferUnit}
+                sourceProjectId={projectId}
+                unit={transferUnit}
+                onClose={() => setTransferUnit(null)}
+                onDone={() => {
+                    void source.refresh();
+                }}
+            />
             {!empty &&
                 query &&
                 !filter(data.hypotheses).length &&

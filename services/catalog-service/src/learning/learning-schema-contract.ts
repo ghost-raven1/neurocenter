@@ -32,6 +32,11 @@ export const LEARNING_SCHEMA_CONTRACT = [
     },
     {
         kind: 'column',
+        id: 'project_learning_candidates.transfer_provenance',
+        definition: { type: 'jsonb', default: null, notNull: false },
+    },
+    {
+        kind: 'column',
         id: 'project_learning_candidates.hypothesis_id',
         definition: { type: 'uuid', default: null, notNull: true },
     },
@@ -111,6 +116,11 @@ export const LEARNING_SCHEMA_CONTRACT = [
         kind: 'column',
         id: 'project_learning_experiences.data',
         definition: { type: 'jsonb', default: null, notNull: true },
+    },
+    {
+        kind: 'column',
+        id: 'project_learning_experiences.transfer_provenance',
+        definition: { type: 'jsonb', default: null, notNull: false },
     },
     {
         kind: 'column',

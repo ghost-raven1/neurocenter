@@ -11,6 +11,8 @@ interface IProps {
     canApprove: boolean;
     canRecord?: boolean;
     blocked: boolean;
+    canTransfer?: boolean;
+    onTransfer?: (item: LearningCandidate) => void;
     onVersion?: (item: LearningCandidate) => void;
     onAction: (id: string, action: TCandidateAction) => void;
     onHypothesis: (id: string, checkId: string) => void;
@@ -146,6 +148,15 @@ export function LearningCandidateList(props: IProps): JSX.Element {
                                 >
                                     Подготовить новую версию
                                 </FeatureButton>
+                            )}
+                            {props.canTransfer && (
+                                <Button
+                                    className="learning-candidate__version"
+                                    disabled={props.blocked}
+                                    onClick={() => props.onTransfer?.(item)}
+                                >
+                                    Перенести в…
+                                </Button>
                             )}
                         </article>
                     ))}

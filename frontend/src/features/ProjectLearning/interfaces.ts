@@ -10,6 +10,8 @@ export type {
     ILearningCandidate as LearningCandidate,
     ILearningCandidateInput as LearningCandidateInput,
     ILearningCandidateActionInput as LearningCandidateActionInput,
+    ILearningTransferUnit as ILearningTransferUnit,
+    ILearningTransferResult as ILearningTransferResult,
     ILearningMutationResult as LearningMutationResult,
     ILearningEvidence as LearningEvidence,
     ILearningCapabilities as LearningCapabilities,

@@ -281,6 +281,28 @@ function normalizeLearningPolicyInput(value) {
         fail();
     return clean(value);
 }
+/** FR-504: point transfer of experience/knowledge units between projects. `units` is an explicit
+ *  (non-bulk) list; each unit is a candidate or an experience identified by its source id. */
+function normalizeLearningTransferInput(value) {
+    if (
+        !exact(value, ['requestKey', 'expectedRevision', 'sourceProjectId', 'units']) ||
+        !mutation(value) ||
+        !identity(value.sourceProjectId) ||
+        !Array.isArray(value.units) ||
+        value.units.length < 1 ||
+        value.units.length > 50 ||
+        !value.units.every(
+            (unit) =>
+                exact(unit, ['type', 'id']) &&
+                (unit.type === 'candidate' || unit.type === 'experience') &&
+                typeof unit.id === 'string' &&
+                UUID.test(unit.id),
+        ) ||
+        new Set(value.units.map((unit) => unit.type + ':' + unit.id)).size !== value.units.length
+    )
+        fail();
+    return clean(value);
+}
 module.exports = {
     PROJECT_LEARNING_NOTE,
     normalizeLearningExperienceInput,
@@ -289,6 +311,7 @@ module.exports = {
     normalizeLearningHypothesisInput,
     normalizeLearningCheckInput,
     normalizeLearningPolicyInput,
+    normalizeLearningTransferInput,
     normalizeLearningCandidateInput,
     normalizeLearningCandidateActionInput,
     normalizeLearningAnalysisInput,

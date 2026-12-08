@@ -6,6 +6,7 @@ import type {
     ILearningHypothesisInput,
     ILearningCheckInput,
     ILearningPolicyInput,
+    ILearningTransferInput,
     ILearningCandidateInput,
     ILearningCandidateActionInput,
 } from '../../../shared/project-learning.cjs';
@@ -141,5 +142,8 @@ export class LearningController {
         @Param('hypothesisId') hypothesisId: string,
     ) {
         return this.learning.confirmationStatus(req, id, hypothesisId);
+    }
+    @Post('transfer') transfer(@Req() req: Request, @Param('id') id: string, @Body() body: ILearningTransferInput) {
+        return this.learning.transfer(req, id, body);
     }
 }

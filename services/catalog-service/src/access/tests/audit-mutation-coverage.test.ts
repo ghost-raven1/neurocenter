@@ -169,6 +169,7 @@ const COVERAGE: Array<[string, { kind: "operations" | "security" | "allow"; note
     ["POST api/projects/:id/learning/candidates/:candidateId/revoke", { kind: "operations", note: "learning analyses/experiences/hypotheses/candidates пишут operations в learning-repository" }],
     ["POST api/projects/:id/learning/candidates/:candidateId/activate", { kind: "operations", note: "learning analyses/experiences/hypotheses/candidates пишут operations в learning-repository" }],
     ["POST api/projects/:id/learning/policy", { kind: "operations", note: "FR-501 confirmation policy (порог) пишет operations в learning-repository" }],
+    ["POST api/projects/:id/learning/transfer", { kind: "operations", note: "FR-504 точечный перенос опыта/знания между проектами пишет operations в learning-repository" }],
     ["POST internal/device-channel/learning-quirks/import", { kind: "operations", note: "learning-quirks import пишет operations/security в learning-quirks" }],
     ["PATCH api/maintenance/policy", { kind: "operations", note: "maintenance backup/policy пишут operations в maintenance" }],
     ["PATCH api/maintenance/rag-quota-policy/", { kind: "operations", note: "rag-quota-policy save пишет operations в maintenance" }],

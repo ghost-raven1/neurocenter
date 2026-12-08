@@ -372,4 +372,9 @@ export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
         name: 'learning-confirmation-policy',
         sql: 'ALTER TABLE project_learning_state ADD COLUMN IF NOT EXISTS confirmation_threshold INTEGER CHECK(confirmation_threshold IS NULL OR confirmation_threshold >= 1);',
     },
+    {
+        version: 65,
+        name: 'learning-transfer-provenance',
+        sql: 'ALTER TABLE project_learning_candidates ADD COLUMN IF NOT EXISTS transfer_provenance JSONB; ALTER TABLE project_learning_experiences ADD COLUMN IF NOT EXISTS transfer_provenance JSONB;',
+    },
 ];

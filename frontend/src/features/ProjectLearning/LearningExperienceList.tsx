@@ -1,10 +1,18 @@
-import { Collapse, Empty, Space, Tag, Typography } from 'antd';
+import { Button, Collapse, Empty, Space, Tag, Typography } from 'antd';
 import { formatDate } from '../../common/utils/format';
 import { evidenceKindLabel, outcomeLabel } from './model';
 import type { LearningExperience } from './interfaces';
 import { LearningEvidenceSummary } from './LearningEvidenceSummary';
 
-export function LearningExperienceList({ items }: { items: LearningExperience[] }): JSX.Element {
+export function LearningExperienceList({
+    items,
+    canTransfer,
+    onTransfer,
+}: {
+    items: LearningExperience[];
+    canTransfer?: boolean;
+    onTransfer?: (item: LearningExperience) => void;
+}): JSX.Element {
     if (!items.length)
         return (
             <Empty
@@ -52,6 +60,11 @@ export function LearningExperienceList({ items }: { items: LearningExperience[] 
                             <Typography.Text code copyable>
                                 {item.context.gitCommit}
                             </Typography.Text>
+                        )}
+                        {canTransfer && (
+                            <Button size="small" onClick={() => onTransfer?.(item)}>
+                                Перенести в…
+                            </Button>
                         )}
                     </Space>
                 </Collapse.Panel>

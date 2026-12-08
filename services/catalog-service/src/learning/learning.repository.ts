@@ -17,6 +17,10 @@ import type {
     ILearningHypothesis,
     ILearningMutationInput,
     ILearningMutationResult,
+    ILearningTransferInput,
+    ILearningTransferResult,
+    ILearningTransferredUnit,
+    ILearningTransferProvenance,
     ILearningDeviceContext,
     ILearningModelProvenance,
     TLearningObservedExperienceInput,
@@ -767,5 +771,327 @@ export class LearningRepository {
             );
             if (current !== agentsRevision) throw new ConflictException('Ревизия агентов изменилась до записи опыта.');
         }
+    }
+    /**
+     * FR-504: point transfer of experience/knowledge units from source project A to target B.
+     * Each transferred unit becomes a CANDIDATE (proposed) in B — never approved — with
+     * provenance (source_project_id + source_version + sha256 + actor, R9), and it goes through
+     * B's FR-501 confirmation cycle. Source A is read-only (a snapshot at transfer time).
+     * Idempotent via request_key (recorded against target B). main-admin only (level 4 on both).
+     */
+    async transferUnits(
+        actor: IAccessActor,
+        input: ILearningTransferInput & { targetProjectId: string },
+    ): Promise<ILearningMutationResult<ILearningTransferResult>> {
+        const { sourceProjectId, targetProjectId } = input;
+        if (sourceProjectId === targetProjectId)
+            throw new BadRequestException('Перенос внутри одного проекта не поддерживается.');
+        const requestHash = publicationHash({
+            projectId: targetProjectId,
+            role: actor.activeRole,
+            action: 'transfer',
+            input,
+        }),
+            db = await this.pool.connect();
+        let discard = false;
+        try {
+            await db.query('BEGIN');
+            // RBAC: main-admin (level 4) on BOTH the source (read) and the target (write).
+            await authorizeLearning(db, actor, sourceProjectId, 4);
+            await authorizeLearning(db, actor, targetProjectId, 4);
+            await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+                'learning-request:' + actor.email + ':' + input.requestKey,
+            ]);
+            // Idempotency: a repeated (actor, request_key) returns the recorded result (no-op).
+            const old = (
+                await db.query<{
+                    request_hash: string;
+                    result: ILearningMutationResult<ILearningTransferResult>;
+                }>(
+                    'SELECT request_hash,result FROM project_learning_requests WHERE actor=$1 AND request_key=$2',
+                    [actor.email, input.requestKey],
+                )
+            ).rows[0];
+            if (old) {
+                if (old.request_hash !== requestHash)
+                    throw new ConflictException('Ключ запроса уже относится к другому переносу.');
+                await db.query('COMMIT');
+                return old.result;
+            }
+            // Ensure the target learning-state row exists, then CAS on its revision.
+            await db.query(
+                'INSERT INTO project_learning_state(project_id) VALUES($1) ON CONFLICT DO NOTHING',
+                [targetProjectId],
+            );
+            const sourceRevision = Number(
+                (
+                    await db.query<{ revision: string }>(
+                        'SELECT revision FROM project_learning_state WHERE project_id=$1',
+                        [sourceProjectId],
+                    )
+                ).rows[0]?.revision ?? 0,
+            );
+            const current = Number(
+                (
+                    await db.query<{ revision: string }>(
+                        'SELECT revision FROM project_learning_state WHERE project_id=$1 FOR UPDATE',
+                        [targetProjectId],
+                    )
+                ).rows[0].revision,
+            );
+            if (current !== input.expectedRevision)
+                throw new ConflictException('Опыт целевого проекта изменился. Обновите данные и повторите.');
+            const next = current + 1;
+            if (!Number.isSafeInteger(next))
+                throw new ConflictException('Ревизия обучения вышла за допустимый диапазон.');
+            await db.query(
+                'UPDATE project_learning_state SET revision=$2,updated_at=now() WHERE project_id=$1',
+                [targetProjectId, next],
+            );
+            const transferred: ILearningTransferredUnit[] = [];
+            const skipped: ILearningTransferResult['skipped'] = [];
+            for (const unit of input.units) {
+                const outcome =
+                    unit.type === 'candidate'
+                        ? await this.transferCandidate(
+                              db,
+                              actor,
+                              sourceProjectId,
+                              targetProjectId,
+                              unit.id,
+                              next,
+                              sourceRevision,
+                          )
+                        : await this.transferExperience(
+                              db,
+                              actor,
+                              sourceProjectId,
+                              targetProjectId,
+                              unit.id,
+                              sourceRevision,
+                          );
+                if (outcome) transferred.push(outcome);
+                else
+                    skipped.push({
+                        type: unit.type,
+                        sourceId: unit.id,
+                        reason: 'Источник или его зависимости не найдены в исходном проекте.',
+                    });
+            }
+            if (!transferred.length && !skipped.length)
+                throw new BadRequestException('Нет единиц для переноса.');
+            const result: ILearningMutationResult<ILearningTransferResult> = {
+                schemaVersion: 1,
+                projectId: targetProjectId,
+                revision: next,
+                requestKey: input.requestKey,
+                result: { sourceProjectId, targetProjectId, transferred, skipped },
+            };
+            await db.query(
+                'INSERT INTO project_learning_history(id,project_id,revision,action,resource_id,actor,details) VALUES($1,$2,$3,$4,$5,$6,$7)',
+                [
+                    randomUUID(),
+                    targetProjectId,
+                    next,
+                    'transfer',
+                    transferred[0]?.targetId ?? randomUUID(),
+                    actor.email,
+                    JSON.stringify({
+                        sourceProjectId,
+                        units: input.units.length,
+                        transferred: transferred.length,
+                        skipped: skipped.length,
+                    }),
+                ],
+            );
+            await securityEvent(db, {
+                actor: actor.email,
+                action: 'learning.transfer',
+                resourceId: transferred[0]?.targetId ?? randomUUID(),
+                before: { targetProjectId, revision: current },
+                after: {
+                    targetProjectId,
+                    revision: next,
+                    sourceProjectId,
+                    transferred: transferred.length,
+                    skipped: skipped.length,
+                },
+            });
+            await db.query(
+                'INSERT INTO project_learning_requests(actor,request_key,project_id,request_hash,result) VALUES($1,$2,$3,$4,$5)',
+                [actor.email, input.requestKey, targetProjectId, requestHash, JSON.stringify(result)],
+            );
+            await db.query('COMMIT');
+            return result;
+        } catch (error) {
+            discard = await rollbackLearningTransaction(db);
+            if ((error as { code?: string }).code === '23505')
+                throw new ConflictException('Версия опыта уже существует. Обновите данные и повторите.');
+            throw error;
+        } finally {
+            db.release(discard);
+        }
+    }
+    private transferProvenance(
+        sourceProjectId: string,
+        sourceVersion: number,
+        sha256: string,
+        actor: string,
+    ): ILearningTransferProvenance {
+        return { sourceProjectId, sourceVersion, sha256, transferredAt: new Date().toISOString(), actor };
+    }
+    /** Copy one experience from A into B (new id, original author kept, provenance recorded). */
+    private async transferExperience(
+        db: TDb,
+        actor: IAccessActor,
+        sourceProjectId: string,
+        targetProjectId: string,
+        sourceId: string,
+        sourceRevision: number,
+    ): Promise<ILearningTransferredUnit | null> {
+        const row = (
+            await db.query<TLearningDbRow>(
+                'SELECT * FROM project_learning_experiences WHERE project_id=$1 AND id=$2',
+                [sourceProjectId, sourceId],
+            )
+        ).rows[0];
+        if (!row) return null;
+        const id = randomUUID(),
+            provenance = this.transferProvenance(
+                sourceProjectId,
+                sourceRevision,
+                summaryHash(JSON.stringify(row.data)),
+                actor.email,
+            );
+        await db.query(
+            'INSERT INTO project_learning_experiences(id,project_id,data,created_by,transfer_provenance) VALUES($1,$2,$3,$4,$5)',
+            [id, targetProjectId, JSON.stringify(row.data), row.created_by, JSON.stringify(provenance)],
+        );
+        return { type: 'experience', sourceId, targetId: id };
+    }
+    /**
+     * Copy one candidate from A into B together with its supporting subgraph (hypothesis + its
+     * checks + referenced experiences), remapping ids. The B candidate is 'proposed' (never
+     * approved) so it stays out of context until B's own FR-501 cycle approves it.
+     */
+    private async transferCandidate(
+        db: TDb,
+        actor: IAccessActor,
+        sourceProjectId: string,
+        targetProjectId: string,
+        sourceId: string,
+        nextRevision: number,
+        sourceRevision: number,
+    ): Promise<ILearningTransferredUnit | null> {
+        const candidate = (
+            await db.query<TLearningDbRow>(
+                'SELECT * FROM project_learning_candidates WHERE project_id=$1 AND id=$2',
+                [sourceProjectId, sourceId],
+            )
+        ).rows[0];
+        if (!candidate) return null;
+        const hypothesis = (
+            await db.query<TLearningDbRow>(
+                'SELECT * FROM project_learning_hypotheses WHERE project_id=$1 AND id=$2',
+                [sourceProjectId, String(candidate.hypothesis_id)],
+            )
+        ).rows[0];
+        if (!hypothesis) return null;
+        const checks = (
+            await db.query<TLearningDbRow>(
+                'SELECT * FROM project_learning_checks WHERE project_id=$1 AND hypothesis_id=$2 ORDER BY created_at,id',
+                [sourceProjectId, String(hypothesis.id)],
+            )
+        ).rows;
+        // Collect every referenced experience id (from the hypothesis and all its checks).
+        const experienceIds = new Set<string>();
+        for (const list of [hypothesis.data?.experienceIds, ...checks.map((check) => check.data?.experienceIds)])
+            if (Array.isArray(list))
+                for (const id of list) if (typeof id === 'string') experienceIds.add(id);
+        const experiences = (
+            await db.query<TLearningDbRow>(
+                'SELECT * FROM project_learning_experiences WHERE project_id=$1 AND id=ANY($2::uuid[])',
+                [sourceProjectId, [...experienceIds]],
+            )
+        ).rows;
+        if (experiences.length !== experienceIds.size) return null; // a dependency is missing in A
+        // Insert the experiences first (they are referenced by the hypothesis and checks).
+        const expMap = new Map<string, string>();
+        for (const exp of experiences) {
+            const id = randomUUID();
+            await db.query(
+                'INSERT INTO project_learning_experiences(id,project_id,data,created_by) VALUES($1,$2,$3,$4)',
+                [id, targetProjectId, JSON.stringify(exp.data), exp.created_by],
+            );
+            expMap.set(String(exp.id), id);
+        }
+        const remapExperienceIds = (list: unknown): unknown =>
+            Array.isArray(list) ? list.map((id) => expMap.get(String(id)) ?? String(id)) : list;
+        // Hypothesis (remap its experienceIds, keep model + status).
+        const newHypothesisId = randomUUID();
+        await db.query(
+            'INSERT INTO project_learning_hypotheses(id,project_id,data,model,revision,created_by) VALUES($1,$2,$3,$4,$5,$6)',
+            [
+                newHypothesisId,
+                targetProjectId,
+                JSON.stringify({ ...hypothesis.data, experienceIds: remapExperienceIds(hypothesis.data?.experienceIds) }),
+                hypothesis.model ? JSON.stringify(hypothesis.model) : null,
+                nextRevision,
+                hypothesis.created_by,
+            ],
+        );
+        // Checks (remap experienceIds, point at the new hypothesis, keep method/result/model/author).
+        const checkMap = new Map<string, string>();
+        for (const check of checks) {
+            const id = randomUUID();
+            await db.query(
+                'INSERT INTO project_learning_checks(id,project_id,hypothesis_id,data,revision,created_by) VALUES($1,$2,$3,$4,$5,$6)',
+                [
+                    id,
+                    targetProjectId,
+                    newHypothesisId,
+                    JSON.stringify({ ...check.data, experienceIds: remapExperienceIds(check.data?.experienceIds) }),
+                    nextRevision,
+                    check.created_by,
+                ],
+            );
+            checkMap.set(String(check.id), id);
+        }
+        const newCheckId = checkMap.get(String(candidate.check_id));
+        if (!newCheckId) return null; // the candidate's proof check was not copied
+        // The candidate itself: 'proposed', same key, next version for that key in B, provenance.
+        const key = String(candidate.key),
+            version = Number(
+                (
+                    await db.query<{ version: number }>(
+                        'SELECT coalesce(max(version),0)+1 AS version FROM project_learning_candidates WHERE project_id=$1 AND key=$2',
+                        [targetProjectId, key],
+                    )
+                ).rows[0].version,
+            ),
+            id = randomUUID(),
+            provenance = this.transferProvenance(
+                sourceProjectId,
+                sourceRevision,
+                summaryHash(String(candidate.data?.content ?? '')),
+                actor.email,
+            );
+        await db.query(
+            'INSERT INTO project_learning_candidates(id,project_id,hypothesis_id,check_id,key,version,data,status,revision,created_by,transfer_provenance) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+            [
+                id,
+                targetProjectId,
+                newHypothesisId,
+                newCheckId,
+                key,
+                version,
+                JSON.stringify(candidate.data),
+                'proposed',
+                nextRevision,
+                candidate.created_by,
+                JSON.stringify(provenance),
+            ],
+        );
+        return { type: 'candidate', sourceId, targetId: id, key, version };
     }
 }

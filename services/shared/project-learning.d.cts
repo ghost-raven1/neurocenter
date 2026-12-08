@@ -41,6 +41,39 @@ export interface ILearningConfirmationPolicy {
     threshold: number;
     independent?: number;
 }
+/** FR-504: a single unit to transfer — a knowledge candidate or an experience, by source id. */
+export interface ILearningTransferUnit {
+    type: 'candidate' | 'experience';
+    id: string;
+}
+/** FR-504: transfer request body (target project comes from the route, source from the body). */
+export interface ILearningTransferInput extends ILearningMutationInput {
+    sourceProjectId: string;
+    units: ILearningTransferUnit[];
+}
+/** FR-504: provenance of a transferred unit in the target project (R9/NFR-4). */
+export interface ILearningTransferProvenance {
+    sourceProjectId: string;
+    sourceVersion: number;
+    sha256: string;
+    transferredAt: string;
+    actor: string;
+}
+/** FR-504: a transferred unit as materialized in the target project. */
+export interface ILearningTransferredUnit {
+    type: 'candidate' | 'experience';
+    sourceId: string;
+    targetId: string;
+    key?: string;
+    version?: number;
+}
+/** FR-504: transfer outcome (explicit units transferred + any skipped, with reasons). */
+export interface ILearningTransferResult {
+    sourceProjectId: string;
+    targetProjectId: string;
+    transferred: ILearningTransferredUnit[];
+    skipped: Array<{ type: 'candidate' | 'experience'; sourceId: string; reason: string }>;
+}
 export interface ILearningExperienceInput extends ILearningMutationInput {
     title: string;
     summary: string;
@@ -160,6 +193,8 @@ export interface ILearningCapabilities {
     approve: boolean;
     /** FR-501: may set the per-project confirmation threshold. */
     confirmPolicy: boolean;
+    /** FR-504: may transfer experience/knowledge units to another project (main-admin). */
+    transfer: boolean;
 }
 export interface ILearningPageInfo {
     nextCursor: string | null;
@@ -231,6 +266,7 @@ export function normalizeLearningHypothesisDraft(value: unknown): ILearningHypot
 export function normalizeLearningHypothesisInput(value: unknown): ILearningHypothesisInput;
 export function normalizeLearningCheckInput(value: unknown): ILearningCheckInput;
 export function normalizeLearningPolicyInput(value: unknown): ILearningPolicyInput;
+export function normalizeLearningTransferInput(value: unknown): ILearningTransferInput;
 export function normalizeLearningCandidateInput(value: unknown): ILearningCandidateInput;
 export function normalizeLearningCandidateActionInput(value: unknown): ILearningCandidateActionInput;
 export function normalizeLearningAnalysisInput(value: unknown): ILearningAnalysisInput;

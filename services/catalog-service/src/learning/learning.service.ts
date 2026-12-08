@@ -16,6 +16,7 @@ import {
     normalizeLearningHypothesisInput,
     normalizeLearningCheckInput,
     normalizeLearningPolicyInput,
+    normalizeLearningTransferInput,
     normalizeLearningCandidateInput,
     normalizeLearningCandidateActionInput,
     normalizeLearningAnalysisInput,
@@ -76,6 +77,7 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
                     review: human && level >= 2,
                     approve: human && level >= 3,
                     confirmPolicy: level >= 3,
+                    transfer: level >= 4,
                 },
             };
         });
@@ -187,6 +189,15 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
                 independent = await this.repository.independentConfirmations(db, projectId, hypothesisId);
             return { threshold, independent };
         });
+    }
+    /** FR-504: point transfer of experience/knowledge units from a source project into this one. */
+    async transfer(req: Request, id: string, raw: unknown) {
+        requireLearningHuman(req);
+        const input = learningInput(normalizeLearningTransferInput, raw),
+            { actor, projectId } = await this.scope(req, id, 4);
+        if (input.sourceProjectId === projectId)
+            throw new BadRequestException('Перенос внутри одного проекта не поддерживается.');
+        return this.repository.transferUnits(actor, { ...input, targetProjectId: projectId });
     }
     async deviceContext(actor: IAccessActor, projectId: string, authorizeDevice?: TLearningDeviceAuthorization) {
         return this.repository.read(actor, projectId, (db) => this.repository.context(db, projectId), authorizeDevice);

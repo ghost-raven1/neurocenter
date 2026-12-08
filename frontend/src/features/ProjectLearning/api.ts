@@ -10,6 +10,8 @@ import type {
     ILearningIntent,
     LearningMutationResult,
     LearningOverview,
+    ILearningTransferUnit,
+    ILearningTransferResult,
 } from './interfaces';
 
 export const learningPath = (projectId: string): string =>
@@ -118,5 +120,22 @@ export const projectLearningApi = {
     analysisReceipt: (projectId: string, requestKey: string): Promise<ILearningAnalysis> =>
         api
             .get<ILearningAnalysis>(learningPath(projectId) + '/analyses/requests/' + encodeURIComponent(requestKey))
+            .then((result) => result.data),
+    /** FR-504: point transfer of experience/knowledge units from a source project into this one. */
+    transfer: (
+        projectId: string,
+        value: {
+            requestKey: string;
+            expectedRevision: number;
+            sourceProjectId: string;
+            units: ILearningTransferUnit[];
+        },
+    ): Promise<LearningMutationResult<ILearningTransferResult>> =>
+        api
+            .post<LearningMutationResult<ILearningTransferResult>>(
+                learningPath(projectId) + '/transfer',
+                value,
+                { timeout: 30000 },
+            )
             .then((result) => result.data),
 };
