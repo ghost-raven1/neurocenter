@@ -3,7 +3,7 @@ title: 'FR-103: жизненный цикл проекта в UI (archive/lock) 
 type: 'feature'
 ticket: '7'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -115,3 +115,27 @@ cd services/catalog-service && npm test -- catalog retired-rag
 2. **Кто может unlock — только main-admin?** Рекомендация: тот, кто lockнул (level>=3) + main-admin (level 4). Обоснование: симметрия lock/unlock.
 3. **Ручной purge — в ProjectDetail или отдельный раздел?** Рекомендация: отдельный раздел (RetiredRagDatabases — существующий), из ProjectDetail — ссылка. Обоснование: purge = операционное действие, не project-lifecycle.
 4. **Нужен ли confirmation-диалог на archive/lock?** Рекомендация: да (Modal.confirm, DESIGN.md §2.5 — критичные действия). Обоснование: необратимые/влияющие действия.
+
+
+## Implementation (FR-103, 2026-12-08)
+
+**Status: done.** Frontend-only (server-side уже реализован — PATCH/DELETE/retired-rag подтверждено в коде).
+
+**Реализовано:**
+- `redux/actions.ts` — новый thunk `updateProjectState({projectId, state})` → `bffApi.updateProject(projectId, {state})` (PATCH). Actionable-ошибки (NFR-3): 403 → «Недостаточно прав… role project-admin/main-admin… Попросите администратора проекта», 404 → «не найден или удалён», сеть → «не удалось связаться».
+- `redux/reducers.ts` — `updateProjectState.fulfilled`: синхронизирует `state.selected` (по совпадению id) + запись в `state.list[].state`.
+- `ProjectDetail.tsx` — `PROJECT_STATE_TRANSITIONS` (ACTIVE→[Архивировать, Заблокировать], ARCHIVED→[Восстановить], LOCKED→[Разблокировать]); `changeProjectState` (Modal.confirm с описанием последствий + `message.error/success`); кнопки в `PageHeading.actions` рядом с «Удалить проект», гейт `projectRoleLevel(user, selected.id) >= 3`.
+
+**OQ — решены (по рекомендациям плана):**
+1. Семантика lock/archive — отражена в тексте confirm-диалогов.
+2. Unlock — тот, кто lockнул (level>=3), не только main-admin.
+3. Ручной purge — остаётся в существующем разделе maintenance (retired-rag), в ProjectDetail не дублируется.
+4. Confirmation — да, `Modal.confirm` на archive/lock/unlock.
+
+**Верификация:**
+- `tsc --noEmit` (frontend) — зелёный.
+- Новых тестов 11: `tests/projectStateLifecycle.test.ts` (6: thunk PATCH + 403/404/сеть actionable + reducer sync selected/list) и `tests/ProjectDetailState.test.tsx` (5: RBAC level>=3 показывает действия, level<3 — нет; per-state кнопки; StatusTag подпись).
+- Корневой сьют: 474/474 (база 463 + 11 новых), без деградации.
+- RAG-purge: `retired-rag.controller` (preview→purge, `automaticPurge: false` — ratify не тронут).
+
+**Изменённые файлы (4):** `ProjectDetail.tsx`, `redux/actions.ts`, `redux/reducers.ts` + 2 новых test-файла.
