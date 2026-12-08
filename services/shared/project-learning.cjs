@@ -123,12 +123,15 @@ function normalizeLearningHypothesisInput(value) {
 }
 function normalizeLearningCheckInput(value) {
     if (
-        !exact(value, ['requestKey', 'expectedRevision', 'method', 'result', 'summary', 'experienceIds']) ||
+        !exact(value, ['requestKey', 'expectedRevision', 'method', 'result', 'summary', 'experienceIds'], [
+            'modelId',
+        ]) ||
         !mutation(value) ||
         !['human_review', 'llm_assessment'].includes(value.method) ||
         !['passed', 'failed', 'inconclusive'].includes(value.result) ||
         !text(value.summary, 8192) ||
-        !ids(value.experienceIds)
+        !ids(value.experienceIds) ||
+        (value.modelId !== undefined && !identity(value.modelId))
     )
         fail();
     return clean(value);
@@ -267,6 +270,17 @@ function normalizeLearningContext(value) {
     if (checked.digest !== value.digest) fail();
     return checked;
 }
+function normalizeLearningPolicyInput(value) {
+    if (
+        !exact(value, ['requestKey', 'expectedRevision', 'threshold']) ||
+        !mutation(value) ||
+        !Number.isSafeInteger(value.threshold) ||
+        value.threshold < 1 ||
+        value.threshold > 100
+    )
+        fail();
+    return clean(value);
+}
 module.exports = {
     PROJECT_LEARNING_NOTE,
     normalizeLearningExperienceInput,
@@ -274,6 +288,7 @@ module.exports = {
     normalizeLearningHypothesisDraft,
     normalizeLearningHypothesisInput,
     normalizeLearningCheckInput,
+    normalizeLearningPolicyInput,
     normalizeLearningCandidateInput,
     normalizeLearningCandidateActionInput,
     normalizeLearningAnalysisInput,

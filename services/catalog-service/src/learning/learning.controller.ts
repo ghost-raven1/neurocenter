@@ -5,6 +5,7 @@ import type {
     ILearningExperienceInput,
     ILearningHypothesisInput,
     ILearningCheckInput,
+    ILearningPolicyInput,
     ILearningCandidateInput,
     ILearningCandidateActionInput,
 } from '../../../shared/project-learning.cjs';
@@ -126,5 +127,19 @@ export class LearningController {
         @Body() body: ILearningCandidateActionInput,
     ) {
         return this.learning.candidateAction(req, id, candidateId, body, 'activate');
+    }
+    @Post('policy') policy(
+        @Req() req: Request,
+        @Param('id') id: string,
+        @Body() body: ILearningPolicyInput,
+    ) {
+        return this.learning.setConfirmationPolicy(req, id, body);
+    }
+    @Get('hypotheses/:hypothesisId/confirmations') confirmations(
+        @Req() req: Request,
+        @Param('id') id: string,
+        @Param('hypothesisId') hypothesisId: string,
+    ) {
+        return this.learning.confirmationStatus(req, id, hypothesisId);
     }
 }

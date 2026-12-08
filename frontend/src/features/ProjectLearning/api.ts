@@ -67,6 +67,22 @@ export const projectLearningApi = {
                 if ((cause as { response?: { status?: number } })?.response?.status === 404) return null;
                 throw cause;
             }),
+    setPolicy: (
+        projectId: string,
+        value: { requestKey: string; expectedRevision: number; threshold: number },
+    ): Promise<LearningMutationResult> =>
+        api
+            .post<LearningMutationResult>(learningPath(projectId) + '/policy', value, { timeout: 30000 })
+            .then((result) => result.data),
+    confirmations: (
+        projectId: string,
+        hypothesisId: string,
+    ): Promise<{ threshold: number; independent: number }> =>
+        api
+            .get<{ threshold: number; independent: number }>(
+                learningPath(projectId) + '/hypotheses/' + encodeURIComponent(hypothesisId) + '/confirmations',
+            )
+            .then((result) => result.data),
     mutate: (intent: ILearningIntent): Promise<LearningMutationResult> => {
         const { command, requestKey, expectedRevision, projectId } = intent;
         const base = learningPath(projectId);

@@ -255,6 +255,11 @@ export const LEARNING_SCHEMA_CONTRACT = [
         definition: { type: 'timestamp with time zone', default: 'now()', notNull: true },
     },
     {
+        kind: 'column',
+        id: 'project_learning_state.confirmation_threshold',
+        definition: { type: 'integer', default: null, notNull: false },
+    },
+    {
         kind: 'constraint',
         id: 'project_learning_candidates.project_learning_candidates_check',
         definition: { type: 'c', validated: true, definition: 'CHECK ((approved_by IS NULL) = (approved_at IS NULL))' },

@@ -15,12 +15,13 @@ import {
     normalizeLearningObservedExperienceInput,
     normalizeLearningHypothesisInput,
     normalizeLearningCheckInput,
+    normalizeLearningPolicyInput,
     normalizeLearningCandidateInput,
     normalizeLearningCandidateActionInput,
     normalizeLearningAnalysisInput,
     normalizeLearningAnalysisRecord,
 } from '../../../shared/project-learning.cjs';
-import type { ILearningDeviceContext, ILearningOverview } from '../../../shared/project-learning.cjs';
+import type { ILearningConfirmationPolicy, ILearningDeviceContext, ILearningOverview } from '../../../shared/project-learning.cjs';
 import { LearningRepository, type TLearningDeviceAuthorization } from './learning.repository';
 import { learningInput, learningUuid } from './learning-validation';
 import { requireLearningHuman } from './learning-access';
@@ -68,11 +69,13 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
                 activeCandidates: await this.repository.activeCandidates(db, projectId),
                 pages: { experiences: info(experiences), hypotheses: info(hypotheses), candidates: info(candidates) },
                 history: await this.repository.history(db, projectId),
+                confirmationPolicy: { threshold: await this.repository.confirmationThreshold(db, projectId) },
                 capabilities: {
                     read: true,
                     record: level >= 2,
                     review: human && level >= 2,
                     approve: human && level >= 3,
+                    confirmPolicy: level >= 3,
                 },
             };
         });
@@ -167,6 +170,23 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
         const input = learningInput(normalizeLearningCandidateActionInput, raw),
             { actor, projectId } = await this.scope(req, id, 3);
         return this.repository.candidateAction(actor, projectId, candidateId, input, action);
+    }
+    /** FR-501: set the per-project independent-confirmation threshold (project admin, level>=3). */
+    async setConfirmationPolicy(req: Request, id: string, raw: unknown) {
+        requireLearningHuman(req);
+        const input = learningInput(normalizeLearningPolicyInput, raw),
+            { actor, projectId } = await this.scope(req, id, 3);
+        return this.repository.setConfirmationPolicy(actor, projectId, input);
+    }
+    /** FR-501: read the project's confirmation threshold + a hypothesis' independent-confirmation count. */
+    async confirmationStatus(req: Request, id: string, hypothesisId: string): Promise<ILearningConfirmationPolicy> {
+        learningUuid(hypothesisId);
+        const { actor, projectId } = await this.scope(req, id);
+        return this.repository.read(actor, projectId, async (db) => {
+            const threshold = await this.repository.confirmationThreshold(db, projectId),
+                independent = await this.repository.independentConfirmations(db, projectId, hypothesisId);
+            return { threshold, independent };
+        });
     }
     async deviceContext(actor: IAccessActor, projectId: string, authorizeDevice?: TLearningDeviceAuthorization) {
         return this.repository.read(actor, projectId, (db) => this.repository.context(db, projectId), authorizeDevice);

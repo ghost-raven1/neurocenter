@@ -367,4 +367,9 @@ export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
         name: 'error-events-store',
         sql: ERROR_EVENTS_SCHEMA_SQL + '\n' + ERROR_EVENTS_SCHEMA_ASSERT_SQL,
     },
+    {
+        version: 64,
+        name: 'learning-confirmation-policy',
+        sql: 'ALTER TABLE project_learning_state ADD COLUMN IF NOT EXISTS confirmation_threshold INTEGER CHECK(confirmation_threshold IS NULL OR confirmation_threshold >= 1);',
+    },
 ];

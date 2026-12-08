@@ -23,6 +23,7 @@ import { LearningCandidateActionModal } from './LearningCandidateActionModal';
 import { LearningCandidateList, type TCandidateAction } from './LearningCandidateList';
 import { LearningCandidateModal } from './LearningCandidateModal';
 import { LearningCheckModal } from './LearningCheckModal';
+import { LearningConfirmationPolicy } from './LearningConfirmationPolicy';
 import { LearningExperienceList } from './LearningExperienceList';
 import { LearningExperienceModal } from './LearningExperienceModal';
 import { LearningHistoryDrawer } from './LearningHistoryDrawer';
@@ -196,6 +197,15 @@ export function ProjectLearning({ projectId }: { projectId: string }): JSX.Eleme
                     </Button>
                 </Space>
             </div>
+            <LearningConfirmationPolicy
+                projectId={projectId}
+                threshold={data.confirmationPolicy.threshold}
+                expectedRevision={data.revision}
+                canManage={data.capabilities.confirmPolicy}
+                onSaved={() => {
+                    void source.refresh();
+                }}
+            />
             {empty && (
                 <section className="project-learning__first-step" aria-label="Первый шаг обучения проекта">
                     <Typography.Title level={5}>Начните с опыта проекта</Typography.Title>

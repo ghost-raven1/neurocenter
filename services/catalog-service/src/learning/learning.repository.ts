@@ -596,6 +596,70 @@ export class LearningRepository {
             };
         });
     }
+    /** FR-501: per-project confirmation threshold (independent confirmations). NULL/invalid -> default 1. */
+    async confirmationThreshold(db: TDb, projectId: string): Promise<number> {
+        const row = (
+            await db.query<{ confirmation_threshold: string | null }>(
+                'SELECT confirmation_threshold FROM project_learning_state WHERE project_id=$1',
+                [projectId],
+            )
+        ).rows[0];
+        const threshold = Number(row?.confirmation_threshold ?? 1);
+        return Number.isSafeInteger(threshold) && threshold >= 1 ? threshold : 1;
+    }
+    /**
+     * FR-501: count INDEPENDENT confirmations of a hypothesis.
+     * Independence = DISTINCT (source, origin) among PASSED checks:
+     *  - origin: 'llm' for llm_assessment, 'human' otherwise;
+     *  - source: the model id for llm (llm checks without a recorded model collapse to 'llm',
+     *    so retellings by one/unknown model never add independence), the actor email for human.
+     * A repeat of the same evidence or a retelling by one model does not increase the count.
+     */
+    async independentConfirmations(db: TDb, projectId: string, hypothesisId: string): Promise<number> {
+        const rows = (
+            await db.query<{ data: Record<string, unknown> | null; created_by: string }>(
+                "SELECT data, created_by FROM project_learning_checks WHERE project_id=$1 AND hypothesis_id=$2 AND data->>'result'='passed'",
+                [projectId, hypothesisId],
+            )
+        ).rows;
+        const seen = new Set<string>();
+        for (const row of rows) {
+            const origin = row.data?.method === 'llm_assessment' ? 'llm' : 'human';
+            const source =
+                origin === 'llm'
+                    ? typeof row.data?.modelId === 'string' && row.data.modelId
+                        ? row.data.modelId
+                        : 'llm'
+                    : row.created_by || 'unknown';
+            seen.add(origin + '\u0000' + source);
+        }
+        return seen.size;
+    }
+    /** FR-501: set the per-project confirmation threshold (project admin, level>=3). Idempotent. */
+    async setConfirmationPolicy(
+        actor: IAccessActor,
+        projectId: string,
+        input: { requestKey: string; expectedRevision: number; threshold: number },
+    ) {
+        return this.mutation(
+            actor,
+            projectId,
+            { requestKey: input.requestKey, expectedRevision: input.expectedRevision },
+            'policy.set',
+            3,
+            async (db, revision) => {
+                await db.query('UPDATE project_learning_state SET confirmation_threshold=$2 WHERE project_id=$1', [
+                    projectId,
+                    input.threshold,
+                ]);
+                return {
+                    result: { threshold: input.threshold },
+                    resourceId: randomUUID(),
+                    details: { threshold: input.threshold, previousRevision: revision - 1 },
+                };
+            },
+        );
+    }
     async candidateAction(
         actor: IAccessActor,
         projectId: string,
@@ -606,14 +670,34 @@ export class LearningRepository {
         return this.mutation(actor, projectId, { ...input, id }, 'candidate.' + action, 3, async (db, revision) => {
             const candidate = (await this.candidates(db, projectId, id))[0];
             if (action === 'approve' || action === 'activate') {
-                if (action === 'approve' ? candidate.status !== 'proposed' : candidate.status !== 'approved')
+                // FR-501: activate is allowed on the existing human path (approved) OR the
+                // confirmation policy (proposed + independent confirmations >= threshold). approve is unchanged.
+                const threshold = action === 'activate' ? await this.confirmationThreshold(db, projectId) : 0,
+                    independent =
+                        action === 'activate'
+                            ? await this.independentConfirmations(db, projectId, candidate.hypothesisId)
+                            : 0,
+                    viaThreshold =
+                        action === 'activate' && candidate.status === 'proposed' && independent >= threshold;
+                if (
+                    (action === 'approve' && candidate.status !== 'proposed') ||
+                    (action === 'activate' && candidate.status !== 'approved' && !viaThreshold)
+                )
                     throw new ConflictException('Состояние кандидата не допускает это применение.');
                 await this.supportingCheck(db, projectId, candidate.hypothesisId, candidate.checkId);
                 await this.checkAgentContext(db, projectId, candidate.targetAgentId ?? undefined);
-                if (action === 'approve')
+                if (action === 'approve' || viaThreshold)
                     await db.query(
                         "UPDATE project_learning_candidates SET status='approved',approved_by=$3,approved_at=clock_timestamp(),revision=$4,reason=$5 WHERE project_id=$1 AND id=$2",
-                        [projectId, id, actor.email, revision, input.reason ?? null],
+                        [
+                            projectId,
+                            id,
+                            actor.email,
+                            revision,
+                            action === 'approve'
+                                ? input.reason ?? null
+                                : input.reason ?? 'Независимые подтверждения достигли порога политики',
+                        ],
                     );
                 await db.query(
                     'INSERT INTO project_learning_heads(project_id,key,candidate_id) VALUES($1,$2,$3) ON CONFLICT(project_id,key) DO UPDATE SET candidate_id=EXCLUDED.candidate_id',

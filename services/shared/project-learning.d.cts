@@ -32,6 +32,15 @@ export interface ILearningMutationInput {
     requestKey: string;
     expectedRevision: number;
 }
+/** FR-501: per-project confirmation policy input (independent-confirmation threshold, 1..100). */
+export interface ILearningPolicyInput extends ILearningMutationInput {
+    threshold: number;
+}
+/** FR-501: confirmation policy read-model (project threshold + a hypothesis' independent count). */
+export interface ILearningConfirmationPolicy {
+    threshold: number;
+    independent?: number;
+}
 export interface ILearningExperienceInput extends ILearningMutationInput {
     title: string;
     summary: string;
@@ -70,6 +79,8 @@ export interface ILearningCheckInput extends ILearningMutationInput {
     result: 'passed' | 'failed' | 'inconclusive';
     summary: string;
     experienceIds: string[];
+    /** FR-501 (R9): model provenance for llm_assessment checks — basis for independence dedup. */
+    modelId?: string;
 }
 export interface ILearningCheck {
     id: string;
@@ -79,6 +90,8 @@ export interface ILearningCheck {
     result: 'passed' | 'failed' | 'inconclusive';
     summary: string;
     experienceIds: string[];
+    /** FR-501 (R9): model provenance for llm_assessment checks (absent for human_review / legacy). */
+    modelId?: string;
     revision: number;
     createdBy: string;
     createdAt: string;
@@ -145,6 +158,8 @@ export interface ILearningCapabilities {
     record: boolean;
     review: boolean;
     approve: boolean;
+    /** FR-501: may set the per-project confirmation threshold. */
+    confirmPolicy: boolean;
 }
 export interface ILearningPageInfo {
     nextCursor: string | null;
@@ -164,6 +179,8 @@ export interface ILearningOverview {
     pages: { experiences: ILearningPageInfo; hypotheses: ILearningPageInfo; candidates: ILearningPageInfo };
     history: ILearningHistoryEntry[];
     capabilities: ILearningCapabilities;
+    /** FR-501: per-project confirmation threshold (independent confirmations to auto-activate). */
+    confirmationPolicy: ILearningConfirmationPolicy;
 }
 export interface ILearningContextEntry {
     id: string;
@@ -213,6 +230,7 @@ export function normalizeLearningObservedExperienceInput(value: unknown): TLearn
 export function normalizeLearningHypothesisDraft(value: unknown): ILearningHypothesisDraft;
 export function normalizeLearningHypothesisInput(value: unknown): ILearningHypothesisInput;
 export function normalizeLearningCheckInput(value: unknown): ILearningCheckInput;
+export function normalizeLearningPolicyInput(value: unknown): ILearningPolicyInput;
 export function normalizeLearningCandidateInput(value: unknown): ILearningCandidateInput;
 export function normalizeLearningCandidateActionInput(value: unknown): ILearningCandidateActionInput;
 export function normalizeLearningAnalysisInput(value: unknown): ILearningAnalysisInput;
