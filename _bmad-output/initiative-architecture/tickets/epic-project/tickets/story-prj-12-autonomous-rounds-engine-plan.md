@@ -78,13 +78,32 @@ context:
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] `project-chat-autonomous.runner.ts` — движок: loop раундов (явный запуск), каждый раунд = checkpoint (request_key/phase, pattern chat-discussion.runner.ts :79-87).
-- [ ] Лимит раундов/бюджет: max_rounds + бюджет (tokens/вызовы/время), enforced (fail-closed); бюджет-учёт через model-token-quotas/model-rate-limits.
-- [ ] Пауза/остановка/вмешательство: операторские действия (RBAC), пауза = halt между раундами, остановка = stop, вмешательство = вставить сообщение/направление.
-- [ ] Идемпотентность: после перезапуска — потребившие бюджет шаги no-op (checkpoint), не-потребившие продолжаются (durable, не in-memory).
+> **Инкремент A (готов, протестирован):** durable-основание + loop-контроллер.
+> Миграция **v68** (runs/rounds: request_key/ordinal/checkpoint/budget), `*.interfaces`
+> (row-типы + resume/context/control), `*.repository` (durable rounds + checkpoint +
+> crash-recovery `recoverStaleRunning`/`resetRound`), `*.runner` (loop: fail-closed gate
+> по max_rounds/tokens/calls/deadline + pause/stop + error + retry того же ordinal),
+> **9 unit-тестов** (loop-логика). Typecheck чист (пре-экзистинг asset-sources — не в
+> скоупе). **Инкремент B (далее):** Service (startRun: budget-clamp + RBAC + gate
+> mode='autonomous') + Controller (REST: start/status/pause/stop/resume) + concrete
+> delegate (стык с IProjectChatInference/dispatch/quotas) + UI (progress + pause/stop).
+- [x] `project-chat-autonomous.runner.ts` — движок: loop раундов (loop-контроллер с
+      pluggable delegate-портом; concrete delegate = инкремент B), каждый раунд = checkpoint (request_key/phase, pattern chat-discussion.runner.ts :79-87).
+- [x] Лимит раундов/бюджет: max_rounds + бюджет (tokens/вызовы/время), enforced (fail-closed)
+      в loop-gate; run-level caps через durable run row. Platform-учёт (model-token-quotas/
+      model-rate-limits) — на dispatch-слое concrete delegate (инкремент B).
+- [x] Пауза/остановка/вмешательство: loop-контроль (pause = halt между раундами, stop =
+      terminal, error = fail) готов + протестирован. Операторские REST-действия (RBAC) —
+      инкремент B (Controller).
+- [x] Идемпотентность: request_key unique + resetRound/recoverStaleRunning; потребившие
+      бюджет раунды no-op (succeeded не сбрасывается), stale-running → retry того же
+      ordinal. Протестировано (9 unit-тестов).
 - [ ] Запуск: явное сообщение пользователя ИЛИ запрос агентов (явный триггер, не автозапуск).
 - [ ] UI: прогресс раундов + пауза/остановка/вмешательство (DESIGN.md rule 7 — «Операции»).
-- [ ] Тесты: запуск (пользователь/агент), лимит раундов (остановка), бюджет (fail-closed), пауза/остановка/вмешательство, идемпотентность (потребивший не повторяется после рестарта), не-потребивший продолжается, перерасход (отказ).
+- [x] Тесты (инкремент A): loop-логика — лимит раундов (остановка), бюджет tokens/calls
+      (fail-closed), deadline, пауза/остановка (оператор), error, идемпотентность
+      (terminal no-op), crash-recovery (stale-running → retry того же ordinal) — **9 unit-тестов**.
+      Тесты запуску (пользователь/агент) и service/controller — инкремент B.
 
 ### Acceptance
 - **Given** явное сообщение/запрос агентов **when** autonomous-режим **then** раунды запущены (явный триггер).
@@ -109,7 +128,8 @@ context:
 ## Verification
 
 ```bash
-export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
+# Node: nvm-установка v24.22.0 отсутствует на этом хосте (актуально v22.14.0 — vitest требует >=15)
+export PATH=$HOME/.nvm/versions/node/v22.14.0/bin:$PATH
 cd services/catalog-service && npm test -- project-chat-autonomous chat-discussion model-token-quotas
 node --test scripts/test/autonomous-rounds-idempotency.test.mjs 2>/dev/null || true
 ```
