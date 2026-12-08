@@ -8,6 +8,9 @@ import type { IChatLearningReceipt } from '../model-chat/chat-learning-context.i
 
 export type TProjectChatVisibility = 'PUBLIC' | 'PRIVATE';
 
+/** Режим диалога комнаты (FR-401): @-упоминания / групповая дискуссия / автономные раунды. */
+export type TProjectChatMode = 'mention' | 'discussion' | 'autonomous';
+
 export type TProjectChatKind = 'user' | 'agent' | 'summary';
 
 export type TProjectChatStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -26,6 +29,7 @@ export interface IProjectChatRoom {
     id?: string;
     title?: string;
     visibility?: TProjectChatVisibility;
+    mode: TProjectChatMode;
     creatorEmail?: string | null;
     memberEmails?: string[];
     canManage?: boolean;
@@ -40,6 +44,7 @@ export interface IProjectChatRoomRow {
     id?: string;
     title?: string;
     visibility?: TProjectChatVisibility;
+    mode?: TProjectChatMode;
     creator_email?: string | null;
     create_request_hash?: string | null;
     updated_at?: Date | string;
@@ -125,6 +130,7 @@ export interface IProjectChatRoomSummary {
     id: string;
     title: string;
     visibility: TProjectChatVisibility;
+    mode: TProjectChatMode;
     revision: number;
     updatedAt: string;
     canManage: boolean;
@@ -148,6 +154,11 @@ export interface IProjectChatUpdateRoomInput {
     expectedRevision: number;
     title: string;
     memberEmails: string[];
+}
+
+export interface IProjectChatSetModeInput {
+    expectedRevision: number;
+    mode: TProjectChatMode;
 }
 
 export interface IProjectChatSendInput {

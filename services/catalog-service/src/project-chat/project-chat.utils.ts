@@ -8,6 +8,7 @@ export const projectChatRoomView = (row: IProjectChatRoomRow): IProjectChatRoom 
     id: projectChatRoomId(row),
     title: row.title ?? 'Общий чат',
     visibility: row.visibility ?? 'PUBLIC',
+    mode: row.mode ?? 'mention',
     creatorEmail: row.creator_email ?? null,
     revision: Number(row.revision),
     agentIds: row.agent_ids,

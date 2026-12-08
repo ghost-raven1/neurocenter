@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { ProjectChatService } from './project-chat.service';
 import type { IProjectChatActivityInput } from '../chat-activity/chat-activity.interfaces';
@@ -12,6 +12,7 @@ import type {
     IProjectChatSendInput,
     IProjectChatCreateRoomInput,
     IProjectChatUpdateRoomInput,
+    IProjectChatSetModeInput,
     IProjectChatRoomSummary,
     IProjectChatRooms,
 } from './project-chat.interfaces';
@@ -128,6 +129,14 @@ export class ProjectChatController {
         @Body() body: IProjectChatUpdateRoomInput,
     ): Promise<IProjectChatRoomSummary> {
         return this.chats.updateRoom(req, projectId, roomId, body);
+    }
+    @Patch('rooms/:roomId/mode') setRoomMode(
+        @Req() req: Request,
+        @Param('projectId') projectId: string,
+        @Param('roomId') roomId: string,
+        @Body() body: IProjectChatSetModeInput,
+    ): Promise<IProjectChatRoomSummary> {
+        return this.chats.setRoomMode(req, projectId, roomId, body);
     }
     @Get('rooms/:roomId/history') roomHistory(
         @Req() req: Request,

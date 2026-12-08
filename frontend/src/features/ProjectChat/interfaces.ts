@@ -8,6 +8,9 @@ import type {
 
 export type TProjectChatVisibility = 'PUBLIC' | 'PRIVATE';
 
+/** Режим диалога комнаты (FR-401). */
+export type TProjectChatMode = 'mention' | 'discussion' | 'autonomous';
+
 export interface IProjectChatMember {
     email: string;
     displayName: string;
@@ -68,6 +71,7 @@ export interface IProjectChatRoom {
     id?: string;
     title?: string;
     visibility?: TProjectChatVisibility;
+    mode: TProjectChatMode;
     creatorEmail?: string | null;
     memberEmails?: string[];
     canManage?: boolean;
@@ -121,6 +125,7 @@ export interface IProjectChatRoomSummary {
     id: string;
     title: string;
     visibility: TProjectChatVisibility;
+    mode: TProjectChatMode;
     revision: number;
     updatedAt: string;
     canManage: boolean;

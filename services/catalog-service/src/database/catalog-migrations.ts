@@ -383,4 +383,9 @@ export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
         name: 'learning-search-corpora',
         sql: LEARNING_INDEX_SCHEMA_SQL,
     },
+    {
+        version: 67,
+        name: 'project-chat-room-mode',
+        sql: "ALTER TABLE project_chat_rooms ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'mention' CHECK (mode IN ('mention','discussion','autonomous'));",
+    },
 ];

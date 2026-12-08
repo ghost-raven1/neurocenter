@@ -1,5 +1,5 @@
 import { EditOutlined, MenuOutlined, ReloadOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
-import { Alert, Button, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Radio, Space, Spin, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useSelector } from 'react-redux';
 import type { TRootState } from '../../store';
@@ -17,7 +17,11 @@ import { useProjectChat } from './hooks/useProjectChat';
 import { useProjectChatActivity } from './hooks/useProjectChatActivity';
 import { ProjectChatPresence, ProjectChatTyping } from './ProjectChatActivity';
 import { DEFAULT_PROJECT_CHAT_ROOM } from './constants';
-import { type IProjectChatMessage, type IProjectChatRoomSummary } from './interfaces';
+import {
+    type IProjectChatMessage,
+    type IProjectChatRoomSummary,
+    type TProjectChatMode,
+} from './interfaces';
 import { chatRoleOriginKey } from '../ChatSystemRoles/utils';
 import { type IChatRoleOrigin } from '../ChatSystemRoles/interfaces';
 import { openModelChat } from '../ModelChat/chatNavigation';
@@ -98,6 +102,28 @@ function ProjectChatRoomScope({
                     )}
                 </div>
                 <Space size={4}>
+                    {detail && (
+                        <Radio.Group
+                            size="small"
+                            optionType="button"
+                            buttonStyle="solid"
+                            value={detail.room.mode}
+                            disabled={!detail.canPost || !!chat.action}
+                            aria-label="Режим диалога"
+                            onChange={(event) => {
+                                const value = event.target.value as TProjectChatMode;
+                                if (value !== 'autonomous') void chat.setMode(value);
+                            }}
+                        >
+                            <Radio.Button value="mention">Упоминания</Radio.Button>
+                            <Radio.Button value="discussion">Дискуссия</Radio.Button>
+                            <Tooltip title="Автономные раунды — в следующей итерации (entry 12)">
+                                <Radio.Button value="autonomous" disabled>
+                                    Автономно
+                                </Radio.Button>
+                            </Tooltip>
+                        </Radio.Group>
+                    )}
                     <Button
                         ref={menuRef}
                         className="project-chat__mobile-menu"

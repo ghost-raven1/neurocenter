@@ -561,6 +561,10 @@ export class ProjectChatService implements OnModuleInit, OnApplicationShutdown {
         const { actor, projectId } = await this.project(req, id);
         return this.dialogs.update(projectId, actor, roomId, raw);
     }
+    async setRoomMode(req: Request, id: string, roomId: string, raw: unknown) {
+        const { actor, projectId } = await this.project(req, id);
+        return this.dialogs.setMode(projectId, actor, roomId, raw);
+    }
     private manage(source: IProjectChatMessageRow, actor: IProjectChatActor): void {
         if (source.kind !== 'user' || (source.author_email !== actor.email && actor.level < 3))
             throw new ForbiddenException(

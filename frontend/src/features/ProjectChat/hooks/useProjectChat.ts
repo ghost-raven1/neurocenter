@@ -6,7 +6,12 @@ import { useAuthRequestOwner } from '../../UserBlock/hooks/useAuthRequestOwner';
 import { projectChatApi } from '../api';
 import { mergeProjectMessages, projectChatAmbiguous, projectChatRequestKey } from '../model';
 import { DEFAULT_PROJECT_CHAT_ROOM } from '../constants';
-import type { IProjectChatDetail, IProjectChatIntent, IProjectChatReceipt } from '../interfaces';
+import type {
+    IProjectChatDetail,
+    IProjectChatIntent,
+    IProjectChatReceipt,
+    TProjectChatMode,
+} from '../interfaces';
 import { useTabWatch } from '../../TabNotifications/hooks/useTabWatch';
 import { projectTabSnapshot, projectTabSource } from '../../TabNotifications/snapshots';
 import { tabNotifications } from '../../TabNotifications/tracker';
@@ -373,6 +378,45 @@ export function useProjectChat(projectId: string, roomId = DEFAULT_PROJECT_CHAT_
             ),
         );
     };
+    /** Смена режима комнаты (FR-401): после PATCH перечитываем room (новый mode в detail). */
+    const setMode = (mode: TProjectChatMode, expectedRevision?: number): Promise<boolean> => {
+        const value = latest.current;
+        if (!value) return Promise.resolve(false);
+        const owns = capture();
+        if (!owns() || actionLock.current || !active.current) return Promise.resolve(false);
+        actionLock.current = true;
+        setAction('room-mode');
+        setError('');
+        const controller = new AbortController();
+        mutations.current.add(controller);
+        return projectChatApi
+            .setRoomMode(
+                projectId,
+                value.room.id ?? DEFAULT_PROJECT_CHAT_ROOM,
+                mode,
+                expectedRevision ?? value.room.revision,
+                controller.signal,
+            )
+            .then(() => {
+                if (!owns() || !active.current) return false;
+                void refresh();
+                return true;
+            })
+            .catch((cause) => {
+                if (owns() && active.current && !controller.signal.aborted) {
+                    if (denied(cause)) clearDenied();
+                    setError(errorMessage(cause, 'Не удалось сменить режим диалога.'));
+                }
+                return false;
+            })
+            .finally(() => {
+                mutations.current.delete(controller);
+                if (owns() && active.current) {
+                    actionLock.current = false;
+                    setAction(undefined);
+                }
+            });
+    };
     const clearAccess = (): void => {
         clearDenied();
         setError('Доступ к диалогу изменился. Обновите список диалогов или обратитесь к администратору проекта.');
@@ -397,5 +441,6 @@ export function useProjectChat(projectId: string, roomId = DEFAULT_PROJECT_CHAT_
         retry,
         cancel,
         configure,
+        setMode,
     };
 }

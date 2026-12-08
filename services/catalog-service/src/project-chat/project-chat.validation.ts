@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { chatAgentIds } from '../model-chat/chat-group';
 import { chatBody, chatPin, chatRevision, chatUuid } from '../model-chat/chat-validation';
+import type { IProjectChatSetModeInput, TProjectChatMode } from './project-chat.interfaces';
 export {
     chatUuid as projectChatUuid,
     chatPin as projectChatPin,
@@ -68,4 +69,17 @@ export function projectChatWatch(raw?: string): string[] {
     const ids = values.map(chatUuid);
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Укажите до 50 разных сообщений.');
     return ids;
+}
+/** Режим диалога (FR-401): mention | discussion | autonomous; иное — 400. */
+export function projectChatMode(raw: unknown): TProjectChatMode {
+    if (typeof raw !== 'string' || !['mention', 'discussion', 'autonomous'].includes(raw))
+        throw new BadRequestException(
+            'Недопустимый режим диалога: mention, discussion или autonomous.',
+        );
+    return raw as TProjectChatMode;
+}
+/** Смена режима комнаты (FR-401): ревизия + валидированный режим. */
+export function projectChatSetMode(raw: unknown): IProjectChatSetModeInput {
+    const body = chatBody(raw, ['expectedRevision', 'mode']);
+    return { expectedRevision: chatRevision(body.expectedRevision), mode: projectChatMode(body.mode) };
 }

@@ -4,7 +4,13 @@ import { normalizeEmail, type IAccessActor } from '../access/access.model';
 import { requireFeaturesEnabled } from '../features/require-feature-enabled';
 import type { IProjectChatActor } from './project-chat.policy';
 import { ProjectChatRepository } from './project-chat.repository';
-import { projectChatBody, projectChatHash, projectChatRevision, projectChatUuid } from './project-chat.validation';
+import {
+    projectChatBody,
+    projectChatHash,
+    projectChatRevision,
+    projectChatSetMode,
+    projectChatUuid,
+} from './project-chat.validation';
 import { assertProjectChatRoomAccess, projectChatMembers, projectChatRoomEmails } from './project-chat-room-access';
 import { DEFAULT_PROJECT_CHAT_ROOM } from './project-chat.constants';
 import { projectChatRoomId } from './project-chat.utils';
@@ -50,6 +56,7 @@ export class ProjectChatDialogs {
             id: projectChatRoomId(room),
             title: room.title ?? 'Общий чат',
             visibility: room.visibility ?? 'PUBLIC',
+            mode: room.mode ?? 'mention',
             revision: Number(room.revision),
             updatedAt: room.updated_at ? new Date(room.updated_at).toISOString() : new Date(0).toISOString(),
             canManage: canManageProjectChatRoom(room, actor),
@@ -228,6 +235,39 @@ export class ProjectChatDialogs {
                 ]);
                 await this.repository.bump(db, room);
                 return this.summary(db, { ...room, title: name }, current);
+            },
+            true,
+            roomId,
+        );
+    }
+    /** Смена режима комнаты (FR-401): участник room'а (assertProjectChatRoomAccess), optimistic-concurrency. */
+    async setMode(
+        projectId: string,
+        actor: IAccessActor,
+        roomId: string,
+        raw: unknown,
+    ): Promise<IProjectChatRoomSummary> {
+        projectChatUuid(roomId);
+        const input = projectChatSetMode(raw);
+        return this.repository.scoped(
+            projectId,
+            actor,
+            2,
+            true,
+            async (db, room, current) => {
+                if (Number(room.revision) !== input.expectedRevision)
+                    throw new ConflictException('Диалог уже изменился. Обновите настройки.');
+                if (room.mode === input.mode) return this.summary(db, room, current);
+                if (!current.writable)
+                    throw new ForbiddenException(
+                        'Проект доступен только для чтения. Можн',
+                    );
+                await db.query(
+                    'UPDATE project_chat_rooms SET mode=$3, revision=revision+1, updated_at=now() WHERE project_id=$1 AND id=$2',
+                    [projectId, projectChatRoomId(room), input.mode],
+                );
+                await this.repository.bump(db, room);
+                return this.summary(db, { ...room, mode: input.mode }, current);
             },
             true,
             roomId,

@@ -240,6 +240,7 @@ const COVERAGE: Array<[string, { kind: "operations" | "security" | "allow"; note
     ["PUT api/projects/:projectId/team-chat/participants", { kind: "allow", note: "project-chat team-chat messages/rooms — пользовательский чат-контент, не admin-конфигурация" }],
     ["PUT api/projects/:projectId/team-chat/rooms/:roomId/activity", { kind: "allow", note: "project-chat team-chat messages/rooms — пользовательский чат-контент, не admin-конфигурация" }],
     ["PUT api/projects/:projectId/team-chat/rooms/:roomId", { kind: "allow", note: "project-chat team-chat messages/rooms — пользовательский чат-контент, не admin-конфигурация" }],
+    ["PATCH api/projects/:projectId/team-chat/rooms/:roomId/mode", { kind: "allow", note: "project-chat team-chat room mode (FR-401) — смена режима диалога, пользовательский чат-контент" }],
     ["PUT api/projects/:projectId/team-chat/rooms/:roomId/participants", { kind: "allow", note: "project-chat team-chat messages/rooms — пользовательский чат-контент, не admin-конфигурация" }],
     ["POST internal/projects/:id/quota-usage", { kind: "allow", note: "internal quota-usage report, не admin-мутация" }],
     ["POST api/projects/:id/knowledge/text/documents", { kind: "allow", note: "project-text documents/search/authorize — контент и internal authorize, не admin-конфигурация" }],

@@ -9,6 +9,7 @@ import type {
     IProjectChatRoomSummary,
     IProjectChatCreateRoom,
     IProjectChatUpdateRoom,
+    TProjectChatMode,
 } from './interfaces';
 
 const route = (projectId: string, roomId?: string): string =>
@@ -80,6 +81,20 @@ export const projectChatApi = {
                 signal,
                 timeout: 30000,
             })
+            .then((value) => value.data),
+    setRoomMode: (
+        projectId: string,
+        roomId: string,
+        mode: TProjectChatMode,
+        expectedRevision: number,
+        signal: AbortSignal,
+    ) =>
+        api
+            .patch<IProjectChatRoomSummary>(
+                `${route(projectId)}/rooms/${encodeURIComponent(roomId)}/mode`,
+                { expectedRevision, mode },
+                { signal, timeout: 30000 },
+            )
             .then((value) => value.data),
     cancel: (projectId: string, messageId: string, signal: AbortSignal, roomId?: string) =>
         api
