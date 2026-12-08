@@ -52,6 +52,8 @@ import { assertDeviceCodexSchema } from '../models/device-codex.schema-verificat
 import { assertSystemRoleSchema } from '../system-roles/system-role.schema-verification';
 import { CURRENT_PROJECT_CHAT_SYSTEM_CALL_SCHEMA_CONTRACT } from '../project-chat/project-chat-system-call.schema-contract';
 import { assertProjectChatSystemCallSchema } from '../project-chat/project-chat-system-call.schema-verification';
+import { CURRENT_PROJECT_CHAT_AUTONOMOUS_SCHEMA_CONTRACT } from '../project-chat/project-chat-autonomous.schema-contract';
+import { assertProjectChatAutonomousSchema } from '../project-chat/project-chat-autonomous.schema-verification';
 import { assertProjectChatIsolationSchema as assertProjectChatSchema } from '../project-chat/project-chat-isolation.schema-verification';
 import { CHAT_ACTIVITY_SCHEMA_CONTRACT } from '../chat-activity/chat-activity.schema-contract';
 import { assertChatActivitySchema } from '../chat-activity/chat-activity.schema-verification';
@@ -140,6 +142,7 @@ export const CURRENT_CATALOG_SCHEMA_CONTRACT = [
     ...AGENT_READINESS_SCHEMA_CONTRACT,
     ...DISCUSSIONS_SCHEMA_CONTRACT,
     ...CURRENT_PROJECT_CHAT_SYSTEM_CALL_SCHEMA_CONTRACT,
+    ...CURRENT_PROJECT_CHAT_AUTONOMOUS_SCHEMA_CONTRACT,
     ...MODEL_RATE_LIMITS_SCHEMA_CONTRACT,
     ...CHAT_ACTIVITY_SCHEMA_CONTRACT,
     ...PACKAGE_AGENT_CURRENT_SCHEMA_CONTRACT,
@@ -197,6 +200,7 @@ export async function assertCurrentCatalogSchema(db: Pick<Pool, 'query'>): Promi
     await assertRateLimitWindowsSchema(db);
     await assertVersionRetirementSchema(db);
     await assertProjectChatSystemCallSchema(db);
+    await assertProjectChatAutonomousSchema(db);
     await assertBackgroundAgentSchema(db);
     await assertErrorEventsSchema(db);
 }

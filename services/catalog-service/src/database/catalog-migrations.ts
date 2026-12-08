@@ -102,6 +102,8 @@ import { VERSION_RETIREMENT_SCHEMA_ASSERT_SQL } from '../version-retirement/vers
 import { PROJECT_CHAT_SHARED_SCHEMA_SQL } from '../project-chat/project-chat-shared.schema';
 import { PROJECT_CHAT_SHARED_SCHEMA_ASSERT_SQL } from '../project-chat/project-chat-shared.schema-verification';
 import { PROJECT_CHAT_SYSTEM_CALL_SCHEMA_SQL } from '../project-chat/project-chat-system-call.schema';
+import { PROJECT_CHAT_AUTONOMOUS_SCHEMA_SQL } from '../project-chat/project-chat-autonomous.schema';
+import { PROJECT_CHAT_AUTONOMOUS_SCHEMA_ASSERT_SQL } from '../project-chat/project-chat-autonomous.schema-verification';
 import { PROJECT_CHAT_SYSTEM_CALL_SCHEMA_ASSERT_SQL } from '../project-chat/project-chat-system-call.schema-verification';
 import { BACKGROUND_AGENT_SCHEMA_SQL } from '../background-agent/background-agent.schema';
 import { BACKGROUND_AGENT_SCHEMA_ASSERT_SQL } from '../background-agent/background-agent.schema-verification';
@@ -387,5 +389,10 @@ export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
         version: 67,
         name: 'project-chat-room-mode',
         sql: "ALTER TABLE project_chat_rooms ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'mention' CHECK (mode IN ('mention','discussion','autonomous'));",
+    },
+    {
+        version: 68,
+        name: 'project-chat-autonomous-rounds',
+        sql: PROJECT_CHAT_AUTONOMOUS_SCHEMA_SQL + '\n' + PROJECT_CHAT_AUTONOMOUS_SCHEMA_ASSERT_SQL,
     },
 ];
