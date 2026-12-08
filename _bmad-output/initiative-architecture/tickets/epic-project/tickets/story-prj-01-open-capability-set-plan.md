@@ -3,7 +3,7 @@ title: 'FR-608: открытое множество capability модели + с
 type: 'feature'
 ticket: '1'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -113,3 +113,35 @@ node --test scripts/test/model-capability.test.mjs 2>/dev/null || true
 2. **Содержательная проба rerank/vision — какие endpoint'ы?** Рекомендация: dev-уточнение (Ollama rerank endpoint, vision = image в chat). Если endpoint отсутствует у runtime — проба = «capability не подтверждена» (не провал модели).
 3. **UI: capability-чипы — иконки для KNOWN, slug для прочих?** Рекомендация: KNOWN → иконка+label, прочие → slug-тег (StatusTag-совместимо, DESIGN.md rule 1).
 4. **Нужен ли CHECK-констрейнт на capability в БД?** Рекомендация: **нет** (open set); валидация только на уровне сервиса (model-validation). При наличии существующего CHECK — dev-уточнить и снять.
+
+## Implementation Notes (dev, 2026-12-08)
+
+**Версия: реализовано, typecheck + сьюты зелёные (catalog 529, frontend — см. memlog).**
+
+**OQ-1 (branded type):** принято open-string union с известными значениями для автодополнения
+`TModelCapability = 'chat'|'embedding'|'vision'|'multimodal'|'rerank' | (string & Record<never,never>)`
++ валидатор `isCapabilitySlug` (`^[a-z][a-z0-9-]{0,31}$`) + справочная константа `KNOWN_CAPABILITIES`.
+Type-safe на TS-уровне (автодополнение известных), runtime принимает любой корректный slug.
+
+**OQ-2 (содержательная проба):** chat/embedding/vision — содержательная проба уже была (real
+turn / embed+dimension / image-recognition) — сохранена, `capabilityConfirmed=true` при успехе.
+Для capability БЕЗ inference-пути у runtime (rerank, audio-*) — проба НЕ падает: результат
+`capabilityConfirmed` = подтвердил ли runtime capability в `/api/show` (нет endpoint'а →
+`false`, «не подтверждена runtime-ом», НЕ провал модели). Поле `capabilityConfirmed: boolean`
+добавлено в `IModelVerification` (аддитивно; pinVerified читает только manifest/dimension —
+без изменения семантики pin).
+
+**OQ-3 (UI):** capability-чипы (ModelCard/ModelDetails) + поиск рендерят произвольный slug через
+`capabilityLabel(slug)` (известные → label, прочие → сам slug). `requireModelCatalog` не падает
+на неизвестном slug (проверяет non-empty string, а не closed-карту). Модалки создания
+(ModelEditModal + GgufImportModal) — `<AutoComplete>`: известные capability как подсказка +
+свой slug (slug-валидация на клиенте). GGUF-импорт (controller/model) открыт под slug.
+
+**OQ-4 (CHECK в БД):** проверено — capability живёт в `model_catalog.descriptor jsonb`
+(models.repository.ts:137), колоночного CHECK-констрейнта НЕТ → миграция не требуется.
+
+**I/O#9 (смена capability):** capability стало изменяемым в update (`IModelUpdate.capability`,
+`validateModelUpdate` slug-валидация). Не «technical» → не требует реимпорта весов ollama.
+Смена capability = новый revision + `security_event('model.update')` (existing mechanism).
+При уходе capability вне embedding — `dimension` очищается; `verificationSha256` сбрасывается
+(проверка старого capability становится неактуальной).
