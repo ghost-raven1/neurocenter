@@ -3,7 +3,7 @@ title: 'FR-504: точечный перенос опыта/знания межд
 type: 'feature'
 ticket: '10'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -72,14 +72,14 @@ context:
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] `learning-transfer.service.ts` — точечный перенос: принять {fromProject, toProject, candidate_ids, request_key} → прочитать единицы из A (snapshot версии) → создать в B как кандидаты (НЕ approved) + провенанс (source_project_id+source_version+SHA).
-- [ ] Провенанс: запись в B несёт source_project_id + source_version + SHA (R9/NFR-4) — новая колонка/jsonb (migration 53+).
-- [ ] Копия версии (snapshot): последующие правки A не влияют на B (копия на момент переноса).
-- [ ] B: перенесённое = кандидат → цикл FR-501 (entry 9) → контекст только после одобрения (FR-502, context() не трогать).
-- [ ] RBAC: права на A (читать) + B (писать) (OQ уровень).
-- [ ] Idempotency: request_key (повтор = no-op).
-- [ ] UI ProjectLearning: выбор единиц + цель + предпросмотр + перенос.
-- [ ] Тесты: точечный перенос (кандидаты+провенанс), bulk НЕ поддерживается, правки A не влияют на B, FR-502 (НЕ approved), цикл FR-501 в B, RBAC, idempotency, невалидный id (404).
+- [x] Точечный перенос: `transferUnits()` в `learning.repository.ts` + `POST api/projects/:id/learning/transfer` (service/controller) — принимает {sourceProjectId, units:[{type:'candidate'|'experience',id}]} (только явный список 1..50 единиц, дубликаты запрещены) → читает единицы из A (snapshot) → создаёт в B как кандидаты (НЕ approved) + провенанс.
+- [x] Провенанс: запись в B несёт {sourceProjectId, sourceVersion, sha256, transferredAt, actor} (R9/NFR-4) — jsonb-колонка `transfer_provenance` (migration v65 `learning-transfer-provenance`) в `project_learning_candidates` + `project_learning_experiences` + schema-contract.
+- [x] Копия версии (snapshot): перенос копирует подграф (experience / candidate+hypothesis+checks+referenced experiences) с remap id; последующие правки A не влияют на копию в B.
+- [x] B: перенесённое = кандидат `status='proposed'` → цикл FR-501 (entry 9) → контекст только после одобрения (FR-502, context() не трогать); independence-поля проверок (author/method/result/model) сохраняются.
+- [x] RBAC: main-admin (level 4) на A (читать) + B (писать) — `authorizeLearning` на оба проекта в одной транзакции; capability `transfer` в overview.
+- [x] Idempotency: request_key записывается в `project_learning_requests` B; повтор = no-op (возврат сохранённого результата), чужой hash = 409.
+- [x] UI ProjectLearning: «Перенести в…» на единицах опыта/знаний (capability `transfer`), модал `LearningTransferModal` с выбором проекта-цели; POST уходит в `:id` = цель (CAS-ревизия цели читается свежим).
+- [x] Тесты: `learning-transfer.test.ts` (11 тестов: RBAC 403, провенанс, proposed, independence-поля, snapshot/idempotency/conflict, bulk-валидация).
 
 ### Acceptance
 - **Given** точечный перенос [candidate_ids] A→B **when** transfer **then** в B кандидаты + провенанс (source A+version+SHA).
@@ -104,15 +104,20 @@ context:
 
 ```bash
 export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
-cd services/catalog-service && npm test -- learning learning-transfer
-node --test scripts/test/learning-transfer.test.mjs 2>/dev/null || true
+cd services/catalog-service && npm run typecheck && npm test
+cd ../frontend && npm run typecheck && npm test
 ```
-Ожидаемо: точечный перенос (кандидаты+провенанс), bulk НЕ, правки A не влияют, FR-502 (НЕ approved), цикл FR-501 в B, RBAC, idempotency, невалидный id — зелёные; корневой сьют без деградации.
+Выполнено (ветка `nc-epic-prj-t10-transfer`, стек поверх `nc-epic-prj-t9-confirm` @ 2f7849e6):
+- catalog typecheck: зелёный; **catalog suite 538/538** (база стека 527 + 11 новых `learning-transfer.test.ts`);
+- frontend typecheck: зелёный; **frontend suite 463/463** (база, без деградации);
+- новые тесты: RBAC 403 (project-admin < level 4), точечный перенос кандидата (proposed + провенанс + remap id + subgraph), сохранение independence-полей проверок, standalone experience с провенансом, skip отсутствующего источника, same-project 400, idempotency no-op, 409 на чужой hash, bulk-валидация (пусто/не-uuid/дубликаты), принятие смешанного списка.
+- Ожидаемо по acceptance: точечный перенос (кандидаты+провенанс) — зелёный; bulk НЕ поддерживается (валидация: только явный список 1..50); правки A не влияют (копия на момент переноса, A не bump-ится); FR-502 (НЕ approved — `status='proposed'`, context() B пуст); цикл FR-501 в B (independence-поля сохранены, порог применяется); RBAC 403; idempotency no-op; невалидный/отсутствующий id → skipped с reason (транзакция коммитится, если есть другие единицы).
 
 ## Open Questions
 
-1. **RBAC: кто может переносить?** Рекомендация: main-admin (level 4) — читает A + пишет B. Project-admin (3) — OQ (может ли per-project?). Обоснование: перенос = кросс-проектное действие, main-admin.
-2. **Провенанс: колонка или jsonb?** Рекомендация: jsonb `transfer_provenance = {source_project_id, source_version, sha256, transferred_at, actor}`. Обоснование: гибкость (несколько полей).
-3. **Снапшот версии: полный кандидат или с проверками?** Рекомендация: полный кандидат + связанные checks (провенанс доказательств). Обоснование: FR-501 цикл в B Needs checks (независимость).
-4. **UI: перенос — из ProjectLearning A или B?** Рекомендация: из A (источник: «перенести в…»), цель B. Обоснование: выбор единиц в контексте источника.
-5. **Перенос experience И knowledge (candidates)?** Рекоменdация: оба (FR-504 «опыта/знания»). Обоснование: experience → candidate → knowledge цикл.
+Все решены (реализовано по рекомендации):
+1. **RBAC: кто может переносить?** → **main-admin (level 4)** на обоих проектах: `authorizeLearning(A,4)` (читать) + `authorizeLearning(B,4)` (писать) в одной транзакции. Project-admin (3) отклоняется 403. Capability `transfer: level >= 4` в overview.
+2. **Провенанс: колонка или jsonb?** → **jsonb `transfer_provenance`** = `{sourceProjectId, sourceVersion, sha256, transferredAt, actor}` на `project_learning_candidates` + `project_learning_experiences` (migration v65 `learning-transfer-provenance`, nullable; schema-contract entries добавлены).
+3. **Снапшот версии: полный кандидат или с проверками?** → **полный кандидат + гипотеза + ВСЕ её checks + referenced experiences** (remap id, порядок: experiences → hypothesis → checks → candidate). Independence-поля (author/method/result/model) сохраняются, поэтому цикл FR-501 в B считает независимые подтверждения корректно.
+4. **UI: перенос — из ProjectLearning A или B?** → **из A** (источник: кнопка «Перенести в…» на единице опыта/знания), цель B выбирается в модале. POST уходит в `:id` = цель (CAS-ревизия цели читается свежим `read(B)` перед запросом).
+5. **Перенос experience И knowledge (candidates)?** → **оба**: `units: [{type:'candidate'|'experience', id}]`, 1..50 единиц, дубликаты запрещены.
