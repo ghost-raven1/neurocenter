@@ -3,7 +3,7 @@ title: 'FR-311: знания и опыт — поисковые корпуса (
 type: 'feature'
 ticket: '13'
 created: '2026-11-09'
-status: ready-for-dev
+status: done
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -69,19 +69,23 @@ context:
 - `services/catalog-service/src/chat-search/` — публичные чаты (корпус 2, существующий) — НЕ трогать (regression).
 - `services/catalog-service/src/models/project-embedding.validation.ts` — project-embedding pin (embedding-модель) — consistency.
 - `services/catalog-service/src/models/project-reindex.service.ts` — reindex/sync (FR-606 pattern: generation build, plan, approval, model+generation switch one catalog txn) — REFERENCE для sync знаний/опыта.
-- New: индексация знаний/опыта (rag-sync-service или learning-index) — embeddings + провенанс версии.
+- **New (implemented):** `services/shared/learning-index.cjs` (+ `.d.cts`) — чистое ядро: `knowledgeChunks`/`experienceChunks` (1 запись = 1 chunk, id `knowledge:<key>@v<n>` / `experience:<uuid>`), `learningSnapshot` (sha256 от отсортированных `id|kind|contentHash`), `learningIndexStale`.
+- **New:** `services/catalog-service/src/learning-index/` — `learning-index.repository.ts` (readCorpus: knowledge=approved heads JOIN, experience=experiences+evidence; commitIndex txn level 4; search txn REPEATABLE READ со stale-guard → `PreconditionFailedException`), `learning-index.service.ts` (`build`/`search`/`status`/`reindex`; production embedder = project-embedding pin → `runtime.infer(model,'embed')` под `withModelUsage({purpose:'learning'})`), `learning-index.controller.ts` (`api/projects/:id/learning/index/{status,build,search}`), `learning-index.schema.ts` (DDL), `tests/learning-index.test.ts` (18 тестов).
+- **New:** миграция **v66 `learning-search-corpora`** в `database/catalog-migrations.ts` — таблицы `project_learning_index` + `project_learning_index_state` (FK→projects CASCADE, embedding JSONB, snapshot sha256).
+- **Modified:** `learning/learning.service.ts` — best-effort `scheduleIndexSync` fire-and-forget после `candidateAction('approve')` и `recordExperience`.
+- **Modified:** `catalog/catalog.module.ts` (регистрация контроллера+сервиса), `access/tests/audit-mutation-coverage.test.ts` (классификация 2 новых POST-роутов).
 
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] Индексация одобренных знаний: approved heads (learning.repository.ts:350-370) → embeddings (per-project nc_rag_<sha>), провенанс = версия записи (key+version).
-- [ ] Индексация опыта: записи FR-501 (experiences/checks, learning-schema.ts) → embeddings, провенанс = версия записи.
-- [ ] Только approved (FR-502): не-одобренные НЕ в корпус (фильтр approved).
-- [ ] Провенанс: hit знания/опыта несёт версию записи (R9/NFR-4) — не просто id.
-- [ ] Sync (reindex) при новых approved/опыте (FR-606 pattern, project-reindex.service.ts): индекс актуален; протухший = дефект (не тихий).
-- [ ] Embedding-модель = project-embedding pin (project-embedding.validation.ts) — consistency с кодом/чатами.
-- [ ] Приватные диалоги/личный диалог с агентом — НЕ в корпус (FR-403).
-- [ ] Тесты: approved знания → корпус, опыт → корпус, провенанс (версия), не-approved НЕ в корпусе, sync (актуальность), протухший (дефект), код/чаты regression, embedding-pin consistency, приватные НЕ.
+- [x] Индексация одобренных знаний: approved heads (learning.repository.ts:350-370) → embeddings (per-project nc_rag_<sha>), провенанс = версия записи (key+version).
+- [x] Индексация опыта: записи FR-501 (experiences/checks, learning-schema.ts) → embeddings, провенанс = версия записи.
+- [x] Только approved (FR-502): не-одобренные НЕ в корпус (фильтр approved).
+- [x] Провенанс: hit знания/опыта несёт версию записи (R9/NFR-4) — не просто id.
+- [x] Sync (reindex) при новых approved/опыте (FR-606 pattern, project-reindex.service.ts): индекс актуален; протухший = дефект (не тихий).
+- [x] Embedding-модель = project-embedding pin (project-embedding.validation.ts) — consistency с кодом/чатами.
+- [x] Приватные диалоги/личный диалог с агентом — НЕ в корпус (FR-403).
+- [x] Тесты: approved знания → корпус, опыт → корпус, провенанс (версия), не-approved НЕ в корпусе, sync (актуальность), протухший (дефект), код/чаты regression, embedding-pin consistency, приватные НЕ.
 
 ### Acceptance
 - **Given** approved heads (learning.repository.ts:350-370) **when** индексация **then** в корпусе (embeddings, per-project, провенанс версия).
@@ -103,21 +107,32 @@ context:
 - **Граница (FR-403):** приватные диалоги + личный диалог с агентом — НЕ корпус (как в FR-311). Только публичные чаты (корпус 2, существующий).
 - **Стык с entry 14 (unified search):** здесь = индексация (корпуса 3+4); entry 14 = единый search-инструмент агента по 4 корпусам. Граница: index (здесь) vs search-API (entry 14).
 - **Стык с entry 9 (FR-501):** политика подтверждений (entry 9) определяет, что approved → индексируется (здесь). Не дублируем.
+- **⚠ DEVIATION (OQ-1 решение): индекс живёт в СОБСТВЕННОЙ БД catalog-service (новые таблицы), а НЕ в `nc_rag_<sha>`.** Причём НЕ в rag-sync-service. Причина: схема RAG — checksum-frozen migration ledger (`sqlChecksum` + строгая история в `rag-sync-service/src/database/migrations.ts`), расширять её небезопасно без PG и это риск для живых корпусов (1) код / (2) чаты. Per-project изоляция сохраняется (таблицы ключируются по `project_id`). Zero-regression к корпусам 1/2. Embedding хранится как JSONB (вектор проектной модели), cosine считается в TS (pgvector в catalog-БД не нужен).
+- **Stale-guard:** state хранит snapshot корпуса (sha256 от `id|kind|contentHash`); search в одной REPEATABLE READ транзакции перечитывает актуальный корпус и сравнивает snapshot → расхождение = `PreconditionFailedException` (412), НЕ тихий stale (I/O#6).
+- **Sync-триггер (I/O#5):** best-effort fire-and-forget `reindex` после `candidateAction('approve')` и `recordExperience` (в `learning.service.ts`); + явный `POST build` для ручного/автоматического перестроения. Сбой триггера лишь откладывает актуальность — stale-guard не даёт протухшему индексу тихо отвечать.
 
 ## Verification
 
 ```bash
 export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
-cd services/rag-sync-service && npm test -- project-databases
-cd ../catalog-service && npm test -- learning project-embedding
-node --test scripts/test/knowledge-experience-index.test.mjs 2>/dev/null || true
+cd services/catalog-service && npm run typecheck   # tsc -p tsconfig.build.json --noEmit
+npx vitest run src/learning-index/tests/learning-index.test.ts
+npm test                                            # весь каталог-сьют
+cd ../../frontend && npm run typecheck && npm test # regression: корпуса 1/2 (код/чаты) не затронуты
 ```
-Ожидаемо: approved знания/опыт → корпус (embeddings, провенанс версия), не-approved НЕ, sync (актуальность), протухший (дефект), код/чаты regression, embedding-pin consistency, приватные НЕ — зелёные; корневой сьют без деградации.
 
-## Open Questions
+**Выполнено (2026-12-08, ветка `nc-epic-prj-t13-corpora`, stacked на t10 @ `1899888c`):**
+- `catalog-service` typecheck: **зелёный**.
+- `src/learning-index/tests/learning-index.test.ts`: **18/18** (чистое ядро 6: chunking+провенанс версии+snapshot+deterministic+stale+пустые; repository 6: approved-фильтр в SQL, evidence-summaries, stale→412, нет-индекса→412, cosine top-k+провенанс, commitIndex txn; service 3: build→embed→commit, status stale-детект, no-pin→409; sync-trigger 3: approve→reindex, reject→нет, experience→reindex).
+- `catalog-service npm test`: **556/556** (61 файл) — baseline 538 (с prj-10) + 18 новых, **без regression**. Включает `audit-mutation-coverage` (2 новых POST-роута классифицированы) и migration-history (v66 последователен после v65).
+- `frontend typecheck`: **зелёный**; `frontend npm test`: **463/463** (66 файл) — baseline, **корпуса (1) код / (2) публичные чаты не деградируют**.
 
-1. **Индексация — в rag-sync-service или learning?** Рекоменdация: rag-sync-service (уже index-движок, nc_rag_<sha>). Обоснование: переиспользовать develop-index-паттерн.
-2. **Опыт: какие записи (experiences, checks, candidates)?** Рекоменdация: experiences + checks (доказательства), approved candidates. Обоснование: FR-311 «опыт (записи цикла FR-501)».
-3. **Chunking знаний/опыта?** Рекоменdация: по записи (1 запись = 1 chunk) + title/content. Обоснование: запись = атом (не разрезать).
-4. **Sync-триггер: при approve или batch?** Рекоменdация: при approve (event) + периодический batch. Обоснование: актуальность (протухший = дефект).
-5. **Провенанс: версия записи или key+version+approvedAt?** Рекоменdация: key+version+approvedAt (полный провенанс, R9). Обоснование: однозначная идентификация.
+Покрытые I/O-строки: 1 (knowledge corpus), 2 (experience corpus), 3 (провенанс = версия), 4 (approved-only, filter в SQL), 5 (sync trigger + status stale-детект), 6 (stale = дефект 412, не тихий), 7/8 (regression: корпуса 1/2 не тронуты), 10 (embedding-pin, no-pin→409). Строки 9 (приватные НЕ) — structurally: источник = только approved heads (knowledge) + experience (FR-501); приватные диалоги в эти таблицы не пишутся, отдельного пути индексации нет (граница FR-403 сохранена).
+
+## Open Questions (resolved at implementation, 2026-12-08)
+
+1. **Индексация — в rag-sync-service или learning?** **RESOLVED (deviation):** НЕ в rag-sync-service и НЕ в `nc_rag_<sha>` — в **собственной БД catalog-service** (новые таблицы `project_learning_index*`, миграция v66). Причина: RAG-схема checksum-frozen (строгая история миграций, `sqlChecksum`), её расширение небезопасно без PG и рискует живыми корпусами 1/2. Per-project изоляция сохраняется (FK по `project_id`). Zero-regression. Embedding = JSONB, cosine в TS. См. Design Notes «DEVIATION (OQ-1)».
+2. **Опыт: какие записи (experiences, checks, candidates)?** **RESOLVED:** корпус (4) = **experiences** (FR-501) с их **evidence-summaries** как встроенными доказательствами (1 experience = 1 chunk). Candidates — в корпусе (3) как approved heads (knowledge), а не отдельным видом опыта.
+3. **Chunking знаний/опыта?** **RESOLVED:** 1 запись = 1 chunk (запись = атом). Knowledge chunk = `title\n\ncontent`; experience chunk = title + summary + evidence-summaries. Идентификаторы: `knowledge:<key>@v<version>` / `experience:<uuid>` (без `/`).
+4. **Sync-триггер: при approve или batch?** **RESOLVED:** **best-effort event-trigger** — fire-and-forget `reindex` после `candidateAction('approve')` и `recordExperience` + явный `POST build` (ручной/автоматический). Периодический batch не введён (триггер + stale-guard достаточно: поиск по протухшему = 412, не тихий).
+5. **Провенанс: версия записи или key+version+approvedAt?** **RESOLVED:** **полный** — knowledge: `key`+`version`+`approvedAt`+`targetAgentId`; experience: `experienceId`+`createdAt`+`outcome`. Хранится в колонке `tags` (JSONB) и возвращается в `hit.provenance`.
