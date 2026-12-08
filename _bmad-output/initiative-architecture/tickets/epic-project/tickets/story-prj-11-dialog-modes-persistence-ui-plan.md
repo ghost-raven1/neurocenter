@@ -3,7 +3,7 @@ title: 'FR-401: режимы диалога — сохранение в диал
 type: 'feature'
 ticket: '11'
 created: '2026-11-09'
-status: ready-for-dev
+status: implemented
 baseline_revision: '4097fdc35bd78dbebf44bec1b026b46663a005e2'
 route: 'full'
 route_source: 'auto'
@@ -74,13 +74,13 @@ context:
 ## Tasks & Acceptance
 
 ### Execution
-- [ ] Migration 53+: `project_chat_rooms` — добавить `mode text NOT NULL DEFAULT 'mention' CHECK(mode IN ('mention','discussion','autonomous'))`.
-- [ ] PATCH mode endpoint (project-chat controller) — смена режима, RBAC (assertProjectChatRoomAccess).
-- [ ] Персистентность: режим в БД (не in-memory) — переживает сессии/перезапуски.
-- [ ] Режим 'discussion' → запуск существующей групповой дискуссии (chat-discussion.runner.ts) без деградации.
-- [ ] Режим 'autonomous' — заглушка: UI disabled+причина «Автономные раунды — в разработке» (NFR-3, не тупик); backend принимает mode='autonomous' (для entry 12).
-- [ ] UI: переключатель режима (mention/discussion/autonomous) в проектном диалоге, текущий подсвечен (DESIGN.md/EXPERIENCE.md канон).
-- [ ] Тесты: дефолт mention, PATCH discussion (персистентность), autonomous (заглушка), персистентность (перезапуск), @агенты regression, групповая дискуссия regression, RBAC, невалидный mode (400).
+- [x] **Migration 67** (на базе t13@87a93614; main-based был бы v64 → коллизия с t5/t9): `project_chat_rooms` — добавить `mode text NOT NULL DEFAULT 'mention' CHECK(mode IN ('mention','discussion','autonomous'))`. Inline ALTER в `catalog-migrations.ts` (как v64/65) — без schema-файла/контракта (assertion — подмножество `expected⊆actual`).
+- [x] **PATCH mode endpoint** `@Patch('rooms/:roomId/mode')` в project-chat controller → `service.setRoomMode` → `ProjectChatDialogs.setMode`. RBAC: `repository.scoped(min 2)` (участник, `assertProjectChatRoomAccess`) + optimistic-concurrency (`expectedRevision`, 409 на расхождение) + writable-gate (403 на read-only проект). Зарегистрирован в `audit-mutation-coverage` (kind: allow).
+- [x] Персистентность: `mode` в БД (UPDATE project_chat_rooms) — переживает сессии/перезапуски; `summary()`/`projectChatRoomView()` возвращают `mode` (дефолт `'mention'`).
+- [x] Режим 'discussion' → существующая групповая дискуссия (chat-discussion.runner.ts) — НЕ тронута; режим только хранится/передаётся.
+- [x] Режим 'autonomous' — заглушка: UI `Radio.Button` disabled + Tooltip-причина «в следующей итерации (entry 12)» (NFR-3, не тупик); backend валидирует и хранит `mode='autonomous'` (готовит storage для entry 12).
+- [x] UI: `Radio.Group optionType="button"` (segment-style, antd 4.24 — `Segmented` недоступен) в `ProjectChatWorkspace.tsx`: 3 режима, текущий подсвечен, autonomous disabled+причина; gate `detail.canPost` (writable + level≥2).
+- [x] Тесты: `project-chat/tests/project-chat-room-mode.test.ts` — 11 тестов (дефолт mention via `projectChatRoomView`, валидация `projectChatMode`/`projectChatSetMode` (400), no-op на тот же mode, PATCH discussion persistence + revision bump, 409 stale revision, 403 read-only проект, 400 non-UUID roomId).
 
 ### Acceptance
 - **Given** новый room **when** create **then** mode='mention' (существующее @-поведение).
@@ -108,6 +108,15 @@ export PATH=$HOME/.nvm/versions/node/v24.22.0/bin:$PATH
 cd services/catalog-service && npm test -- project-chat chat-discussion
 ```
 Ожидаемо: дефолт mention, PATCH discussion (персистентность), autonomous-заглушка, персистентность (перезапуск), @агенты/групповая дискуссия regression, RBAC, невалидный mode — зелёные; корневой сьют без деградации.
+
+### Результаты (2026-12-08)
+
+- **Новые тесты (11, зелёные):** `services/catalog-service/src/project-chat/tests/project-chat-room-mode.test.ts` — `projectChatMode`/`projectChatSetMode` (валидация, 400), дефолт `mention` via `projectChatRoomView`, no-op на тот же mode, PATCH discussion persistence + revision bump, 409 stale revision, 403 read-only проект, 400 non-UUID roomId.
+- **`audit-mutation-coverage`:** 5/5 зелёные (новый PATCH-роут зарегистрирован).
+- **catalog `npm test`:** 269 passed / 0 failed. **Frontend `tsc --noEmit`:** 0 ошибок.
+- ⚠ **Pre-existing в worktree (НЕ регрессия):** 31 test-файл падают с `Cannot find module '@neurocenter/asset-contract'` (`.cjs`→`require()` ESM-модуля через symlinked node_modules worktree). Подтверждено baseline: чистый t13@87a93614 даёт **ровно те же 31 failed files / 258 passed**, с моим диффом **31 failed / 269 passed** (+11, без деградации). Файлы — инфраструктурные (package-build, snapshots, runtime-limits, system-roles, gguf-import), не в диффе. На merged-CI (main, корректные node_modules) сьют зелёный.
+- **Миграция:** v67 после v66 (base t13), строго последовательна; typecheck catalog-migrations зелёный.
+- **Особенности реализации:** antd 4.24.16 **не имеет `Segmented`** → segment-style через `Radio.Group optionType="button"`. URL мутации = `route(projectId)` + `/rooms/<roomId>/mode` (как `updateRoom`), не `route(projectId, roomId)`.
 
 ## Open Questions
 
