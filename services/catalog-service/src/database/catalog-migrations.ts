@@ -107,6 +107,7 @@ import { BACKGROUND_AGENT_SCHEMA_SQL } from '../background-agent/background-agen
 import { BACKGROUND_AGENT_SCHEMA_ASSERT_SQL } from '../background-agent/background-agent.schema-verification';
 import { ERROR_EVENTS_SCHEMA_SQL } from '../errors/error-events.schema';
 import { ERROR_EVENTS_SCHEMA_ASSERT_SQL } from '../errors/error-events.schema-verification';
+import { LEARNING_INDEX_SCHEMA_SQL } from '../learning-index/learning-index.schema';
 
 /** Historical migrations 1–5 stay byte-identical; zero supplies their former startup prerequisites. */
 export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
@@ -376,5 +377,10 @@ export const CATALOG_MIGRATIONS: readonly ICatalogMigration[] = [
         version: 65,
         name: 'learning-transfer-provenance',
         sql: 'ALTER TABLE project_learning_candidates ADD COLUMN IF NOT EXISTS transfer_provenance JSONB; ALTER TABLE project_learning_experiences ADD COLUMN IF NOT EXISTS transfer_provenance JSONB;',
+    },
+    {
+        version: 66,
+        name: 'learning-search-corpora',
+        sql: LEARNING_INDEX_SCHEMA_SQL,
     },
 ];

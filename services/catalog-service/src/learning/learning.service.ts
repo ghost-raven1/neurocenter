@@ -24,6 +24,7 @@ import {
 } from '../../../shared/project-learning.cjs';
 import type { ILearningConfirmationPolicy, ILearningDeviceContext, ILearningOverview } from '../../../shared/project-learning.cjs';
 import { LearningRepository, type TLearningDeviceAuthorization } from './learning.repository';
+import { LearningIndexService } from '../learning-index/learning-index.service';
 import { learningInput, learningUuid } from './learning-validation';
 import { requireLearningHuman } from './learning-access';
 
@@ -35,7 +36,21 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
         'learning',
     );
     readonly repository = new LearningRepository(this.pool);
-    constructor(private readonly access: ModelsService) {}
+    constructor(
+        private readonly access: ModelsService,
+        private readonly learningIndex: LearningIndexService,
+    ) {}
+    /**
+     * FR-311: best-effort sync of the knowledge/experience search corpora after a
+     * corpus-changing mutation (new approved knowledge / new experience). Fire-and-
+     * forget — a failure only defers freshness; the stale-guard in index search keeps
+     * a stale index from silently answering (it 412s instead).
+     */
+    private scheduleIndexSync(projectId: string): void {
+        void this.learningIndex.reindex(projectId).catch((error) => {
+            console.warn('[learning-index] best-effort reindex failed:', error);
+        });
+    }
     async onModuleInit() {
         await this.access.ready();
     }
@@ -133,7 +148,9 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
         requireLearningHuman(req);
         const input = learningInput(normalizeLearningExperienceInput, raw),
             { actor, projectId } = await this.scope(req, id, 2);
-        return this.repository.addExperience(actor, projectId, input, { origin: 'human', device: null });
+        const result = await this.repository.addExperience(actor, projectId, input, { origin: 'human', device: null });
+        this.scheduleIndexSync(projectId);
+        return result;
     }
     async proposeHypothesis(req: Request, id: string, raw: unknown) {
         requireLearningHuman(req);
@@ -171,7 +188,9 @@ export class LearningService implements OnModuleInit, OnApplicationShutdown {
         learningUuid(candidateId);
         const input = learningInput(normalizeLearningCandidateActionInput, raw),
             { actor, projectId } = await this.scope(req, id, 3);
-        return this.repository.candidateAction(actor, projectId, candidateId, input, action);
+        const result = await this.repository.candidateAction(actor, projectId, candidateId, input, action);
+        if (action === 'approve') this.scheduleIndexSync(projectId);
+        return result;
     }
     /** FR-501: set the per-project independent-confirmation threshold (project admin, level>=3). */
     async setConfirmationPolicy(req: Request, id: string, raw: unknown) {

@@ -54,6 +54,8 @@ import { CatalogRequestsService } from '../catalog-requests/catalog-requests.ser
 import { AgentsController } from '../agents/agents.controller';
 import { LearningController } from '../learning/learning.controller';
 import { LearningService } from '../learning/learning.service';
+import { LearningIndexController } from '../learning-index/learning-index.controller';
+import { LearningIndexService } from '../learning-index/learning-index.service';
 import { DeviceLearningController } from '../learning/device-learning.controller';
 import { DeviceLearningService } from '../learning/device-learning.service';
 import { LearningAnalysisController } from '../learning/learning-analysis.controller';
@@ -186,6 +188,7 @@ import { SkillAuditController } from '../publication/skill-audit.controller';
         ModelChatController,
         LearningController,
         DeviceLearningController,
+        LearningIndexController,
         LearningAnalysisController,
         BridgeSourceController,
         CatalogRequestsController,
@@ -274,6 +277,7 @@ import { SkillAuditController } from '../publication/skill-audit.controller';
         ModelChatService,
         LearningService,
         DeviceLearningService,
+        LearningIndexService,
         LearningAnalysisService,
         BridgeSourceService,
         CatalogRequestsService,
